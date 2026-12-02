@@ -337,6 +337,7 @@ const RECOMMENDATION_TEXT =
 // puntos 1 a 6 de "Para reducir el consumo de sal se aconseja" (el 7 es para niños y
 // adolescentes). Los envasados del catálogo se consideran sin el sello "exceso en
 // sodio" (premisa del proyecto, DA-43): este texto le pide al paciente elegirlos así.
+// Las aceitunas quedan fuera de la premisa y se moderan en hipertensión (DA-51).
 const HYPERTENSION_SODIUM_TEXT = [
   'Reducir el uso de sal y el consumo de alimentos con alto contenido de sodio. Observar la cantidad de sodio ' +
     'que aportan los alimentos envasados y preferir los que no estén rotulados como "exceso en sodio". ' +

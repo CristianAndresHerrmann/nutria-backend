@@ -37,6 +37,17 @@ describe('datos del seed — reglas clínicas por patología (T35)', () => {
     expect(keys.filter((key, index) => keys.indexOf(key) !== index)).toEqual([]);
   });
 
+  // DA-51 (T55): lo que se revisó contra el corpus y quedó sin regla. Agregarlo pide
+  // una decisión nueva, no solo una fila.
+  it.each([
+    ['Hipertensión', ['Tomate en conserva', 'Atún al natural', 'Atún en aceite', 'Sardinas en lata', 'Queso rallado']],
+    ['Diabetes', ['Manteca', 'Hígado vacuno', 'Hígado de pollo', 'Galletitas de agua', 'Pasas de uva', 'Miel']],
+  ])('%s no alcanza a lo que DA-51 dejó sin regla', (pathology, foods) => {
+    expect(foods.filter((name) => !foodNames.has(name))).toEqual([]);
+    const reached = CLINICAL_RULES.filter((rule) => rule.pathology === pathology && foods.includes(rule.food));
+    expect(reached.map(({ food }) => food)).toEqual([]);
+  });
+
   it('celiaquía no alcanza a las variantes sin TACC que el catálogo ofrece como alternativa', () => {
     const celiac = CLINICAL_RULES.filter(({ pathology, severity }) => pathology === 'Celiaquía' && severity === 'prohibited');
     expect(celiac.map(({ food }) => food).filter((food) => /sin TACC/.test(food))).toEqual([]);

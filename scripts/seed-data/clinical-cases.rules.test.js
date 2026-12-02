@@ -88,6 +88,15 @@ const ITEMS = [
   foodItem('Huevo'),
   foodItem('Leche'),
   foodItem('Lentejas'),
+  // T55 (DA-51): lo que se suma a la matriz y lo que se revisó y quedó sin regla.
+  foodItem('Aceitunas'),
+  foodItem('Mayonesa'),
+  foodItem('Chocolate'),
+  foodItem('Margarina'),
+  foodItem('Tomate en conserva'),
+  foodItem('Atún al natural'),
+  foodItem('Queso rallado'),
+  foodItem('Manteca'),
 ];
 
 const PLAN = {
@@ -107,11 +116,20 @@ const EXPECTED = {
     ['Avena sin TACC', 'pathology_rule', 'warning'],
     ['Receta Milanesa de carne al horno con ensalada', 'pathology_rule', 'blocking'],
   ],
-  C2: [['Azúcar', 'pathology_rule', 'warning']],
+  C2: [
+    ['Azúcar', 'pathology_rule', 'warning'],
+    ['Jamón cocido', 'pathology_rule', 'warning'],
+    ['Grupo Fiambres y embutidos', 'pathology_rule', 'warning'],
+    ['Mayonesa', 'pathology_rule', 'warning'],
+    ['Chocolate', 'pathology_rule', 'warning'],
+    ['Margarina', 'pathology_rule', 'warning'],
+  ],
   C3: [
     ['Caldo en cubo', 'pathology_rule', 'blocking'],
     ['Jamón cocido', 'pathology_rule', 'warning'],
     ['Grupo Fiambres y embutidos', 'pathology_rule', 'warning'],
+    ['Aceitunas', 'pathology_rule', 'warning'],
+    ['Mayonesa', 'pathology_rule', 'warning'],
   ],
   C4: [
     ['Receta Milanesa de carne al horno con ensalada', 'direct_condition', 'blocking'],
@@ -310,6 +328,15 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
       expect(foodNamesOf('C3')).toEqual(expect.arrayContaining(['Jamón cocido', 'Sal fina', 'Orégano']));
     });
 
+    it('C3, hipertensión: sin "Frutas" ni "Frutas oleosas" por las aceitunas, con Frutas frescas (DA-51)', () => {
+      const groups = groupNamesOf('C3');
+
+      expect(groups).not.toContain('Frutas');
+      expect(groups).not.toContain('Frutas oleosas');
+      expect(groups).toContain('Frutas frescas');
+      expect(foodNamesOf('C3')).toEqual(expect.arrayContaining(['Aceitunas', 'Palta', 'Mayonesa']));
+    });
+
     it('C2, diabetes: sin "Azúcares y dulces" ni "Cereales y derivados", con Panificados y harinas', () => {
       const groups = groupNamesOf('C2');
 
@@ -317,6 +344,16 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
       expect(groups).not.toContain('Cereales y derivados');
       expect(groups).toContain('Panificados y harinas');
       expect(foodNamesOf('C2')).toContain('Azúcar');
+    });
+
+    it('C2, diabetes: sin los grupos de fiambres, aderezos y margarina, con sus subgrupos aptos (DA-51)', () => {
+      const groups = groupNamesOf('C2');
+
+      for (const name of ['Carnes, pescados y huevos', 'Fiambres y embutidos', 'Condimentos y aderezos', 'Salsas y aderezos', 'Grasas y aceites', 'Grasas sólidas y cremas']) {
+        expect(groups, name).not.toContain(name);
+      }
+      expect(groups).toEqual(expect.arrayContaining(['Carnes', 'Aves', 'Pescados', 'Huevos', 'Aceites', 'Sal, especias y hierbas']));
+      expect(foodNamesOf('C2')).toEqual(expect.arrayContaining(['Jamón cocido', 'Mayonesa', 'Margarina', 'Manteca', 'Chocolate']));
     });
 
     it('las recetas candidatas no cambian por las reglas a moderar', () => {
@@ -351,11 +388,21 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
     it.each([
       ['C2', 'Tostadas con mermelada y queso untable'],
       ['C2', 'Merienda casera de pan con leche'],
+      ['C2', 'Sándwich de jamón cocido y tomate'],
       ['C3', 'Sándwich de jamón cocido y tomate'],
       ['C3', 'Ensalada de lentejas y tomate con pan'],
     ])('%s: "%s" se sigue ofreciendo y advierte al guardar', (code, name) => {
       expect(namesOf(candidatesOf(code))).toContain(name);
       expect(recipeFindings(code, name)).toEqual([['pathology_rule', 'warning']]);
+    });
+
+    // Una receta propia que llega a una regla nueva sin ser de control (DA-51): las
+    // aceitunas advierten en hipertensión. A C3, que no cocina, no se le ofrece.
+    it('C3: "Pastel de papa con carne magra" advierte por las aceitunas, y no se ofrece porque es de horno', () => {
+      const name = 'Pastel de papa con carne magra';
+      expect(namesOf(candidatesOf('C3'))).not.toContain(name);
+      expect(namesOf(candidatesOf('C3', RECIPES, true))).toContain(name);
+      expect(recipeFindings('C3', name)).toEqual([['pathology_rule', 'warning']]);
     });
 
     it('sin la patología, las de control no generan hallazgos de regla', () => {
