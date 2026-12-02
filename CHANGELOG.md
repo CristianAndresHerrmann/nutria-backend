@@ -6,6 +6,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Matriz de reglas por patología ampliada con las guías del corpus** (T55, DA-51). Suma 11 reglas, todas `moderate` (advierten y no bloquean), cada una con su cita en `docs/reglas-clinicas.md`:
+  - **Hipertensión:** Aceitunas (Manual GAPA p. 48, "limitar") y Mayonesa, Mostaza y Kétchup (la misma cita que la salsa de soja).
+  - **Diabetes:** el grupo Fiambres y embutidos, Mayonesa, Kétchup, Mostaza, Salsa de soja y Chocolate (GPC DM2 p. 251, ultraprocesados), y Margarina (p. 252, grasas no saludables).
+  - **Celiaquía:** no cambia; la lista de alimentos con TACC se revisó y está completa.
+  - Las recetas candidatas no cambian. Por DA-43, a un paciente con diabetes o hipertensión no se le ofrecen a la IA los grupos que contienen lo que ahora se modera, por ejemplo "Carnes, pescados y huevos" en diabetes o "Frutas" en hipertensión. Sus subgrupos aptos sí se ofrecen.
+  - Sin migración: **requiere volver a correr el seed**, también en staging.
 - **`measure-generation` mide la validez nutricional de cada propuesta** (T58, DA-44). Sobre cada generación válida, con el catálogo del motor:
   - **Tipo de opción** por comida: con receta (y cuántas suman otros ítems) o armada.
   - **Recetas repetidas** en la misma propuesta, entre comidas y dentro de una comida.
