@@ -62,6 +62,13 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 - `docker-compose.staging.yml` deja de pasarle `VITE_ENV_LABEL` al build del frontend, que ya no muestra el aviso de entorno de prueba.
 
+### Security
+
+- Dependencias actualizadas para que `npm audit --audit-level=high` de la CI vuelva a pasar, después de dos advisories nuevos:
+  - `cross-spawn` 7.1.2 (crítico, GHSA-ghv9-86vm-4v8m), dependencia transitiva de `swagger-jsdoc`. Dentro de su rango: solo cambia el lockfile.
+  - `effect` 3.22.6 (alto, GHSA-7589-6fvf-x4pw), con un `overrides`. `@prisma/config` 6.19.3 fija la 3.21.0, y la salida que propone npm es bajar a Prisma 6.12. Es un cambio menor dentro de la 3.x. Sacar el override cuando se suba de Prisma, igual que el de `deepmerge-ts`.
+  - Siguen 3 advisories moderados de `glob` y `minimatch` (vía `swagger-jsdoc`). No frenan la CI, y la única salida de npm es bajar `swagger-jsdoc` a 6.2.8.
+
 ## [0.0.3] - 2026-11-01
 
 Incremento 3 (ver `docs/cierre-incremento-3.md` en el repo raíz).
