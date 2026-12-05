@@ -14,6 +14,10 @@ const config = {
   // siguiente responde 429.
   loginRateLimitMax: Number(process.env.LOGIN_RATE_LIMIT_MAX) || 10,
   loginRateLimitWindowMs: Number(process.env.LOGIN_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  // Generaciones de plan con IA que se aceptan por nutricionista dentro de la
+  // ventana (DA-53); la siguiente responde 429 sin llamar a la IA.
+  planGenerationRateLimitMax: Number(process.env.PLAN_GENERATION_RATE_LIMIT_MAX) || 20,
+  planGenerationRateLimitWindowMs: Number(process.env.PLAN_GENERATION_RATE_LIMIT_WINDOW_MS) || 60 * 60 * 1000,
   // Hostname interno de Docker: el navegador nunca lo usa. Todo lo que la
   // documentación necesita del servicio de IA pasa por el backend.
   iaServiceUrl: process.env.IA_SERVICE_URL || 'http://ia:8000',

@@ -63,6 +63,8 @@ Completar `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` y `JWT_SECRET` con
 
 `LOGIN_RATE_LIMIT_MAX` y `LOGIN_RATE_LIMIT_WINDOW_MS` son opcionales: cuántos intentos de login fallidos se aceptan por IP y en qué ventana (por defecto, 10 cada 15 minutos).
 
+`PLAN_GENERATION_RATE_LIMIT_MAX` y `PLAN_GENERATION_RATE_LIMIT_WINDOW_MS` son opcionales: cuántas generaciones de plan con IA se aceptan por nutricionista y en qué ventana (por defecto, 20 por hora). Los dos contadores (login y generación) viven en la memoria del backend: se reinician cada vez que se reinicia o se vuelve a crear su contenedor. `npm run measure:generation` genera todo con una sola cuenta, así que antes de medir hay que subir `PLAN_GENERATION_RATE_LIMIT_MAX` en `.env` (por ejemplo a 200) y correr `npm run up` para que el backend lo tome; los tests del backend usan ese mismo valor, así que conviene no dejarlo en un número enorme.
+
 Cuentas: el seed crea dos nutricionistas de prueba, cuyas credenciales están en
 `scripts/seed.js` (no se documentan acá ni en el changelog). Las demás cuentas de
 nutricionista las da de alta el administrador desde la aplicación (`/admin`). La cuenta

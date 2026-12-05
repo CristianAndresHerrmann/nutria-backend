@@ -45,6 +45,9 @@ const { GUIDELINE_IDS, createGuidelineEvaluator, sumGuidelines, goalCategoryFor 
 // cambia el objetivo del paciente antes de cada generación y lo restaura al final.
 // Escribe el resultado en JSON (repo raíz, docs/mediciones-de-generacion/) e
 // imprime el resumen en Markdown.
+// Todas las generaciones salen de una sola cuenta: antes de medir hay que subir
+// PLAN_GENERATION_RATE_LIMIT_MAX en nutria-backend/.env (DA-53). Si el límite
+// corta igual, la corrida se aborta en vez de anotar filas fallidas.
 
 const CASES_ACCOUNT = 'nutricionista@nutria.com';
 const DEFAULT_API_URL = 'http://backend:3000';
@@ -614,6 +617,17 @@ async function login(apiUrl, password) {
   return json.token;
 }
 
+// Un 429 del límite de generaciones (DA-53) invalida la corrida: todas las
+// siguientes también fallarían y no medirían nada del modelo.
+function assertNotRateLimited({ status, json }) {
+  if (status === 429 && json?.error?.code === 'GENERATION_RATE_LIMITED') {
+    throw new Error(
+      `${CASES_ACCOUNT} alcanzó el límite de generaciones de planes. Subí PLAN_GENERATION_RATE_LIMIT_MAX ` +
+        'en nutria-backend/.env, corré npm run up y volvé a medir.',
+    );
+  }
+}
+
 // patientGoal solo en el experimento de objetivo: el objetivo con el que se
 // generó, que main ya dejó cargado en el paciente.
 async function generateOnce(apiUrl, token, prisma, ownNames, clinicalCase, iteration, patientGoal = null) {
@@ -622,6 +636,7 @@ async function generateOnce(apiUrl, token, prisma, ownNames, clinicalCase, itera
   const t0 = performance.now();
   const { status, json } = await request(apiUrl, 'POST', `/patients/${patientId}/plans/generate`, { token, body: {} });
   const totalMs = Math.round(performance.now() - t0);
+  assertNotRateLimited({ status, json });
 
   const row = { caseCode: code, iteration, ...(patientGoal != null ? { patientGoal } : {}), status, totalMs };
   let trace = null;
@@ -866,4 +881,5 @@ module.exports = {
   evaluateProposal,
   wilson,
   compareRuns,
+  assertNotRateLimited,
 };

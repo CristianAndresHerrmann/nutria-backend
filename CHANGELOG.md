@@ -6,6 +6,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Límite de generaciones de plan por nutricionista** (T73, DA-53). `POST /patients/:id/plans/generate` acepta 20 generaciones por hora por nutricionista, configurables con `PLAN_GENERATION_RATE_LIMIT_MAX` y `PLAN_GENERATION_RATE_LIMIT_WINDOW_MS`. Superado el límite, responde `429 GENERATION_RATE_LIMITED` con `details.retryAfterSeconds`, sin llamar a la IA. El contador es por nutricionista del token: otro nutricionista no se ve afectado. Un body inválido no consume cupo; una generación que falla sí. El contador vive en memoria, como el del login, y se reinicia con el contenedor. `measure-generation` aborta la corrida si recibe ese 429, con un mensaje que indica qué variable subir.
 - **Matriz de reglas por patología ampliada con las guías del corpus** (T55, DA-51). Suma 11 reglas, todas `moderate` (advierten y no bloquean), cada una con su cita en `docs/reglas-clinicas.md`:
   - **Hipertensión:** Aceitunas (Manual GAPA p. 48, "limitar") y Mayonesa, Mostaza y Kétchup (la misma cita que la salsa de soja).
   - **Diabetes:** el grupo Fiambres y embutidos, Mayonesa, Kétchup, Mostaza, Salsa de soja y Chocolate (GPC DM2 p. 251, ultraprocesados), y Margarina (p. 252, grasas no saludables).

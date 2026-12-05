@@ -1,12 +1,14 @@
 const { Router } = require('express');
 const planController = require('../controllers/plan.controller');
 const { requireNutritionist } = require('../middlewares/auth');
+const { createGenerationRateLimiter } = require('../middlewares/rateLimit');
 const validate = require('../middlewares/validate');
 const { emptyQuerySchema } = require('../schemas/common.schema');
 const { patientIdParamsSchema } = require('../schemas/patient.schema');
 const { generatePlanSchema, updatePlanSchema, planParamsSchema } = require('../schemas/plan.schema');
 const { PATIENT_NOT_FOUND_MESSAGE } = require('../services/patient.service');
 const { PLAN_NOT_FOUND_MESSAGE } = require('../services/planValidation.service');
+const config = require('../config/env');
 
 const router = Router();
 
@@ -14,6 +16,16 @@ const router = Router();
 // inexistentes o de otro nutricionista.
 const byPatient = { notFoundOnInvalidParams: PATIENT_NOT_FOUND_MESSAGE };
 const byPlan = { notFoundOnInvalidParams: PLAN_NOT_FOUND_MESSAGE };
+
+const PLAN_GENERATION_RATE_LIMITED_MESSAGE = 'Alcanzaste el límite de generaciones de planes. Probá de nuevo más tarde.';
+
+// Después de validate: un body inválido no consume cupo. Antes del controlador:
+// una request bloqueada no llega al servicio de IA (DA-53).
+const planGenerationRateLimiter = createGenerationRateLimiter({
+  windowMs: config.planGenerationRateLimitWindowMs,
+  limit: config.planGenerationRateLimitMax,
+  message: PLAN_GENERATION_RATE_LIMITED_MESSAGE,
+});
 
 /**
  * @openapi
@@ -36,8 +48,10 @@ const byPlan = { notFoundOnInvalidParams: PLAN_NOT_FOUND_MESSAGE };
  *       sola operación. Un ítem que la IA no encontró en el catálogo queda como `unrecognized`, con un
  *       hallazgo bloqueante. En los textos libres del contexto, los emails, los teléfonos y el
  *       nombre y apellido del paciente y de su responsable se reemplazan por `[dato omitido]`. Si la
- *       IA falla, responde 503 y no crea ningún plan (RNF-02). La propuesta es editable: no es un
- *       plan validado clínicamente.
+ *       IA falla, responde 503 y no crea ningún plan (RNF-02). Cada nutricionista tiene un límite de
+ *       generaciones por período (`PLAN_GENERATION_RATE_LIMIT_MAX` y
+ *       `PLAN_GENERATION_RATE_LIMIT_WINDOW_MS`, por defecto 20 por hora): superado, responde 429
+ *       sin llamar a la IA. La propuesta es editable: no es un plan validado clínicamente.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -58,6 +72,7 @@ const byPlan = { notFoundOnInvalidParams: PLAN_NOT_FOUND_MESSAGE };
  *       '403': { $ref: '#/components/responses/ForbiddenRole' }
  *       '404': { $ref: '#/components/responses/PatientNotFound' }
  *       '422': { $ref: '#/components/responses/GenerationCatalogTooLarge' }
+ *       '429': { $ref: '#/components/responses/GenerationRateLimited' }
  *       '500': { $ref: '#/components/responses/InternalError' }
  *       '503': { $ref: '#/components/responses/PlanGenerationUnavailable' }
  */
@@ -65,6 +80,7 @@ router.post(
   '/patients/:id/plans/generate',
   requireNutritionist,
   validate({ params: patientIdParamsSchema, query: emptyQuerySchema, body: generatePlanSchema }, byPatient),
+  planGenerationRateLimiter,
   planController.generatePlan,
 );
 

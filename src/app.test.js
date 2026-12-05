@@ -12,6 +12,8 @@ const { COMMON_READ_ONLY_MESSAGE } = require('./services/recipe.service');
 const recommendationService = require('./services/recommendation.service');
 const nutritionistAccountService = require('./services/nutritionistAccount.service');
 const foodAdminService = require('./services/foodAdmin.service');
+const planGenerationService = require('./services/planGeneration.service');
+const config = require('./config/env');
 const nutritionistRepository = require('./repositories/nutritionist.repository');
 const openapiSpec = require('./docs/openapi');
 const { FORBIDDEN_ROLE_MESSAGE } = require('./middlewares/auth');
@@ -1385,5 +1387,40 @@ describe('catálogo desde el panel del administrador (T25)', () => {
       },
     ]);
     expect(foodAdminService.activity).toHaveBeenCalledWith({ nutritionistId: NUTRI_ID });
+  });
+});
+
+describe('POST /patients/:id/plans/generate — límite de generaciones por nutricionista (DA-53)', () => {
+  // Es el único caso del archivo que genera planes: el contador del limitador
+  // real vive en el módulo de la ruta y no se puede reiniciar entre tests.
+  const PATIENT_ID = '77777777-7777-4777-8777-777777777777';
+  const tokenFor = (nutritionistId) => jwt.sign({ sub: nutritionistId }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const generate = (nutritionistId) =>
+    request(`/patients/${PATIENT_ID}/plans/generate`, { method: 'POST', body: {}, token: tokenFor(nutritionistId) });
+
+  it('superado el límite responde 429 GENERATION_RATE_LIMITED sin llegar al servicio que llama a la IA; otro nutricionista sigue generando', async () => {
+    const generateSpy = vi
+      .spyOn(planGenerationService, 'generate')
+      .mockImplementation(async (patientId, nutritionistId) => ({ id: 'plan', patientId, nutritionistId, meals: [], findings: [] }));
+
+    // Un body inválido corta en validate y no consume cupo.
+    const invalid = await request(`/patients/${PATIENT_ID}/plans/generate`, {
+      method: 'POST',
+      body: { mealTypes: [] },
+      token: tokenFor('nutri-limite-a'),
+    });
+    expectUniformError(invalid, 400, 'VALIDATION_ERROR');
+
+    for (let index = 0; index < config.planGenerationRateLimitMax; index += 1) {
+      expect((await generate('nutri-limite-a')).status).toBe(201);
+    }
+
+    const blocked = await generate('nutri-limite-a');
+    expectUniformError(blocked, 429, 'GENERATION_RATE_LIMITED');
+    expect(blocked.json.error.details.retryAfterSeconds).toBeGreaterThan(0);
+    expect(generateSpy).toHaveBeenCalledTimes(config.planGenerationRateLimitMax);
+
+    expect((await generate('nutri-limite-b')).status).toBe(201);
+    expect(generateSpy).toHaveBeenLastCalledWith(PATIENT_ID, 'nutri-limite-b', expect.anything());
   });
 });
