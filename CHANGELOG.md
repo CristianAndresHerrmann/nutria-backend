@@ -41,6 +41,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Changed
 
+- **Galletitas dulces simples y Bizcochos de grasa pasan a `complementary`** (T56, DA-52). La GAPA los pone entre los alimentos de consumo opcional (pp. 106 y 167). Antes tenían `carbohydrate` y completaban el hidrato de una opción.
+  - El ítem de grupo "Galletitas y cereales de desayuno" deja de garantizar el hidrato, en el motor (R-03, R-04) y en las categorías del grupo que recibe la IA. Las galletitas de agua, integrales, de salvado y sin TACC conservan `carbohydrate`.
+  - Ninguna receta usa esos dos alimentos. Los planes guardados conservan su copia de las categorías.
+  - Sin migración: **requiere volver a correr el seed**, también en staging.
 - **`measure-generation`: el tiempo de la receta deja de contar como infactible** (DA-50). Solo el equipamiento hace infactible una receta; las que superan los minutos por día del paciente se informan como dato, y la columna "Sin dato" pasa a "Sin método de cocción".
 - **La generación tampoco ofrece los grupos que contienen un alimento a moderar** (DA-43). Por ejemplo, "Carnes, pescados y huevos" no llega a un paciente hipertenso, porque incluye los fiambres, y el motor no advierte un ítem de grupo más amplio que la regla (DA-30).
   - El alimento moderado, sus recetas y los subgrupos aptos (Carnes, Aves, Pescados) se siguen enviando, y el motor advierte el alimento moderado.
