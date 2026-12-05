@@ -13,6 +13,7 @@ const {
   evaluateProposal,
   wilson,
   compareRuns,
+  assertNotRateLimited,
 } = require('./measure-generation');
 const { PLAN_USAGE_TEXT } = require('../src/domain/generacion/planTexts');
 const { CLINICAL_CASES } = require('./seed-data/clinical-cases');
@@ -369,5 +370,19 @@ describe('measure-generation — medición de la generación (T41)', () => {
     };
 
     expect(aiTextChars(plan)).toBe(10);
+  });
+});
+
+describe('assertNotRateLimited', () => {
+  it('aborta la corrida con el 429 del límite de generaciones y nombra la variable a subir', () => {
+    const limited = { status: 429, json: { error: { code: 'GENERATION_RATE_LIMITED', message: 'x' } } };
+    expect(() => assertNotRateLimited(limited)).toThrow(/PLAN_GENERATION_RATE_LIMIT_MAX/);
+  });
+
+  it('deja pasar las generaciones exitosas y las demás fallas, que se anotan como filas', () => {
+    expect(() => assertNotRateLimited({ status: 201, json: { id: 'plan' } })).not.toThrow();
+    expect(() =>
+      assertNotRateLimited({ status: 503, json: { error: { code: 'IA_UNAVAILABLE', details: { reason: 'timeout' } } } }),
+    ).not.toThrow();
   });
 });

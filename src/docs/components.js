@@ -702,7 +702,7 @@ const schemas = {
             description:
               '`VALIDATION_ERROR`, `INVALID_JSON`, `BAD_REQUEST` (400); `UNAUTHORIZED` (401); ' +
               '`FORBIDDEN` (403); `NOT_FOUND` (404); `CONFLICT` (409); `PAYLOAD_TOO_LARGE` (413); ' +
-              '`TOO_MANY_REQUESTS` (429); `INTERNAL_ERROR` ' +
+              '`TOO_MANY_REQUESTS`, `GENERATION_RATE_LIMITED` (429); `INTERNAL_ERROR` ' +
               '(500); `BAD_GATEWAY` (502); `IA_UNAVAILABLE`, `SERVICE_UNAVAILABLE` (503).',
             example: 'UNAUTHORIZED',
           },
@@ -711,7 +711,7 @@ const schemas = {
             type: 'object',
             description:
               'Opcional. En errores de validación (y en un 409 por valor duplicado) trae `fields`; ' +
-              'en `IA_UNAVAILABLE` trae `reason`.',
+              'en `IA_UNAVAILABLE` trae `reason`; en `GENERATION_RATE_LIMITED` trae `retryAfterSeconds`.',
             properties: {
               fields: {
                 type: 'object',
@@ -731,6 +731,10 @@ const schemas = {
                 ],
                 description:
                   'Por qué no se pudo usar el servicio de IA. Los tres últimos solo en la generación del plan.',
+              },
+              retryAfterSeconds: {
+                type: 'integer',
+                description: 'Segundos que faltan para que el nutricionista pueda volver a generar.',
               },
             },
           },
@@ -805,6 +809,23 @@ const responses = {
         example: errorExample(
           'TOO_MANY_REQUESTS',
           'Demasiados intentos de inicio de sesión. Probá de nuevo en unos minutos.',
+        ),
+      },
+    },
+  },
+
+  GenerationRateLimited: {
+    description:
+      'El nutricionista superó su límite de generaciones con IA del período (20 por hora por ' +
+      'defecto). No se llamó a la IA ni se creó nada. `details.retryAfterSeconds` indica cuándo ' +
+      'puede volver a generar.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'GENERATION_RATE_LIMITED',
+          'Alcanzaste el límite de generaciones de planes. Probá de nuevo más tarde.',
+          { retryAfterSeconds: 1800 },
         ),
       },
     },
