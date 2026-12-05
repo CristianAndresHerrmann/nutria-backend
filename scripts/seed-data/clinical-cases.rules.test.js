@@ -171,11 +171,19 @@ describe('composición con las categorías reales del seed (DA-30, DA-42)', () =
 
   it.each([
     ['un lácteo y pan francés', 'breakfast', [groupItem('Lácteos'), foodItem('Pan francés')]],
-    ['un queso y galletitas', 'breakfast', [groupItem('Quesos'), groupItem('Galletitas y cereales de desayuno')]],
+    ['un queso y un panificado', 'breakfast', [groupItem('Quesos'), groupItem('Panificados y harinas')]],
     ['un bulbo, una carne y arroz', 'lunch', [groupItem('Bulbos, raíces y tallos'), groupItem('Carnes'), foodItem('Arroz blanco')]],
     ['una verdura de hoja y una legumbre', 'lunch', [groupItem('Verduras de hoja'), groupItem('Legumbres secas y en conserva')]],
   ])('%s completan la opción', (_label, mealType, items) => {
     expect(compositionOf(mealType, items)).toEqual([]);
+  });
+
+  // DA-52: el grupo incluye galletitas dulces y bizcochos de grasa, que la GAPA pone
+  // entre los alimentos de consumo opcional (complementary).
+  it('un ítem de grupo de galletitas no garantiza el hidrato del desayuno', () => {
+    expect(compositionOf('breakfast', [groupItem('Quesos'), groupItem('Galletitas y cereales de desayuno')])).toEqual([
+      ['composition', 'Opción 1 del desayuno: falta hidrato'],
+    ]);
   });
 
   it('la fruta no completa el hidrato del desayuno', () => {
