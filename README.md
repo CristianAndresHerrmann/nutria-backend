@@ -357,7 +357,8 @@ Configuración en GitHub (Environment `staging` de cada repo, restringido a la r
 base del corpus, agregar al `nutria-backend/.env` de la VM `BACKEND_DB_USER`,
 `BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD` y `RAG_DB_LECTURA_PASSWORD`. Sin ellas, el
 compose corta con "definir … en .env" y el despliegue falla sin tocar lo que corre. El
-primer despliegue pasa la base operativa existente al rol del backend; no borra datos.
+primer pase necesita un orden entre los repos: ver
+`nutria/docs/despliegue-a-staging-incremento-4.md`.
 
 ### Operación
 
