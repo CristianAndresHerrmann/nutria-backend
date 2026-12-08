@@ -128,6 +128,18 @@ services:
       target: test
     profiles: [tools]
 
+  # Extracción del corpus del RAG con Docling (T82): `npm run corpus:extraer` y
+  # `corpus:procesar` desde `nutria/`. La etapa `corpus` del Dockerfile de nutria-ia
+  # lleva Docling y PyTorch, que la imagen de `ia` no lleva. Lee los PDF de
+  # `datos-rag/` y escribe ahí el corpus procesado. No se despliega.
+  ia-corpus:
+    build:
+      context: ../nutria-ia
+      target: corpus
+    volumes:
+      - ../datos-rag:/datos-rag
+    profiles: [tools]
+
   postgres:
     # Postgres estándar con la extensión pgvector disponible para cuando se
     # integre RAG. La extensión no se activa en este incremento.
