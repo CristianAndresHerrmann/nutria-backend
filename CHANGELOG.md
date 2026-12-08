@@ -6,6 +6,13 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Base del corpus del RAG separada de la operativa** (T47; DA-55, punto 8; DA-57). `postgres/bases-y-roles.sql`, idempotente, crea en el mismo Postgres la base `nutria_rag` con la extensión `vector` y sus dos roles, sin `SUPERUSER`, `CREATEDB` ni `CREATEROLE`: `nutria_rag` (dueño, para la ingesta) y `nutria_rag_lectura` (solo `SELECT`, con la sesión en solo lectura). Ninguna base da `CONNECT` a `PUBLIC`.
+  - Lo corre el servicio `postgres-setup` (perfil `tools`) con el administrador: `npm run db:bases` desde `nutria/`, al principio de `up`, `dev` y los comandos `db:*`, y `deploy-staging.sh` antes de cada despliegue, junto con el esquema de `nutria-ia` (servicio `ia-rag`).
+  - `ia` recibe solo `RAG_DATABASE_URL`, con el rol de lectura, y espera a `postgres` en estado healthy.
+  - El contenedor del backend ya no recibe `POSTGRES_PASSWORD` ni las contraseñas de los roles: `env_file` carga todo `.env`, y el compose las vacía en su `environment`.
+  - Prueba `scripts/database-isolation.int.test.js`: el rol del backend no es superusuario, su contenedor no tiene esas contraseñas, y Postgres le niega la conexión a `nutria_rag`.
+  - **Requiere** `BACKEND_DB_USER`, `BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD` y `RAG_DB_LECTURA_PASSWORD` en `.env`, también en la VM de staging **antes** de desplegar. Sin ellas, el compose no arranca.
+
 - **Límite de generaciones de plan por nutricionista** (T73, DA-53). `POST /patients/:id/plans/generate` acepta 20 generaciones por hora por nutricionista, configurables con `PLAN_GENERATION_RATE_LIMIT_MAX` y `PLAN_GENERATION_RATE_LIMIT_WINDOW_MS`. Superado el límite, responde `429 GENERATION_RATE_LIMITED` con `details.retryAfterSeconds`, sin llamar a la IA. El contador es por nutricionista del token: otro nutricionista no se ve afectado. Un body inválido no consume cupo; una generación que falla sí. El contador vive en memoria, como el del login, y se reinicia con el contenedor. `measure-generation` aborta la corrida si recibe ese 429, con un mensaje que indica qué variable subir.
 - **Matriz de reglas por patología ampliada con las guías del corpus** (T55, DA-51). Suma 11 reglas, todas `moderate` (advierten y no bloquean), cada una con su cita en `docs/reglas-clinicas.md`:
   - **Hipertensión:** Aceitunas (Manual GAPA p. 48, "limitar") y Mayonesa, Mostaza y Kétchup (la misma cita que la salsa de soja).
@@ -41,6 +48,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 - **Error controlado con un catálogo demasiado grande para la IA** (T54; DA-40). Si las recetas candidatas pasan de 200 (o los alimentos de 2000, o los grupos de 500), `POST /patients/:id/plans/generate` responde `422 GENERATION_CATALOG_TOO_LARGE` con `details: { kind, count, limit }`, sin llamar a la IA ni dejar traza. Antes respondía `500`.
 
 ### Changed
+
+- **El backend se conecta con un rol propio, sin superusuario** (T47, DA-57): `BACKEND_DB_USER`, dueño de la base operativa y de sus objetos, con `CREATEDB` para la base sombra de `prisma migrate dev` y para `nutria_test`. `POSTGRES_USER` queda solo para `postgres-setup`, `psql` y pgAdmin. La primera corrida de `postgres-setup` pasa al rol nuevo la base, su esquema `public` y sus tablas, secuencias, tipos y funciones (los de extensiones no), sin borrar datos. La CI corre el mismo script y usa ese rol.
 
 - **Galletitas dulces simples y Bizcochos de grasa pasan a `complementary`** (T56, DA-52). La GAPA los pone entre los alimentos de consumo opcional (pp. 106 y 167). Antes tenían `carbohydrate` y completaban el hidrato de una opción.
   - El ítem de grupo "Galletitas y cereales de desayuno" deja de garantizar el hidrato, en el motor (R-03, R-04) y en las categorías del grupo que recibe la IA. Las galletitas de agua, integrales, de salvado y sin TACC conservan `carbohydrate`.

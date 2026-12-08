@@ -73,7 +73,17 @@ services:
     environment:
       # El backend corre dentro de la red de Docker: usa el hostname interno del
       # servicio "postgres" en lugar del localhost:5433 que define .env para uso local.
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Con su propio rol, no con POSTGRES_USER (el superusuario): así no puede
+      # conectarse a la base del corpus (DA-57). El rol lo crea `postgres-setup`.
+      DATABASE_URL: postgresql://${BACKEND_DB_USER:?definir BACKEND_DB_USER en .env}:${BACKEND_DB_PASSWORD:?definir BACKEND_DB_PASSWORD en .env}@postgres:5432/${POSTGRES_DB}
+      # env_file carga todo .env, que también tiene las contraseñas del administrador
+      # y de los roles del corpus: se vacían para que el backend no las tenga. Su
+      # contraseña ya va en DATABASE_URL. La interpolación del compose no cambia: lee
+      # .env por su lado.
+      POSTGRES_PASSWORD: ""
+      BACKEND_DB_PASSWORD: ""
+      RAG_DB_PASSWORD: ""
+      RAG_DB_LECTURA_PASSWORD: ""
     depends_on:
       postgres:
         condition: service_healthy
@@ -114,6 +124,13 @@ services:
       context: ../nutria-ia
     env_file:
       - ../nutria-ia/.env
+    environment:
+      # Base del corpus del RAG con el rol de solo lectura (DA-55, punto 8). El
+      # servicio no recibe credenciales de la base operativa.
+      RAG_DATABASE_URL: postgresql://nutria_rag_lectura:${RAG_DB_LECTURA_PASSWORD:?definir RAG_DB_LECTURA_PASSWORD en .env}@postgres:5432/nutria_rag
+    depends_on:
+      postgres:
+        condition: service_healthy
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.ia.rule=Host(`ia.local.nutria.com`)"
@@ -126,6 +143,32 @@ services:
     build:
       context: ../nutria-ia
       target: test
+    # Solo para las pruebas de integración de la base del corpus
+    # (`npm run test:ia:integracion`); `test:ia` corre con --no-deps y no las usa.
+    # RAG_TEST_DB_OPERATIVA es solo el nombre de la base operativa, para probar que
+    # los roles del corpus no pueden conectarse a ella.
+    environment:
+      RAG_DATABASE_URL: postgresql://nutria_rag_lectura:${RAG_DB_LECTURA_PASSWORD:?definir RAG_DB_LECTURA_PASSWORD en .env}@postgres:5432/nutria_rag
+      RAG_INGEST_DATABASE_URL: postgresql://nutria_rag:${RAG_DB_PASSWORD:?definir RAG_DB_PASSWORD en .env}@postgres:5432/nutria_rag
+      RAG_TEST_DB_OPERATIVA: ${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: [tools]
+
+  # Esquema de la base del corpus (SQL versionado de nutria-ia) con el rol dueño,
+  # `nutria_rag`: `npm run rag:esquema` desde `nutria/`, y deploy-staging.sh antes de
+  # cada despliegue. Es la imagen del servicio sin arrancarlo; la ingesta (T48) la
+  # reusa.
+  ia-rag:
+    build:
+      context: ../nutria-ia
+      target: base
+    environment:
+      RAG_INGEST_DATABASE_URL: postgresql://nutria_rag:${RAG_DB_PASSWORD:?definir RAG_DB_PASSWORD en .env}@postgres:5432/nutria_rag
+    depends_on:
+      postgres:
+        condition: service_healthy
     profiles: [tools]
 
   # Extracción del corpus del RAG con Docling (T82): `npm run corpus:extraer` y
@@ -141,8 +184,10 @@ services:
     profiles: [tools]
 
   postgres:
-    # Postgres estándar con la extensión pgvector disponible para cuando se
-    # integre RAG. La extensión no se activa en este incremento.
+    # Postgres con pgvector. Dos bases: la operativa (POSTGRES_DB, del rol del
+    # backend) y `nutria_rag`, la del corpus del RAG, con la extensión `vector`
+    # (DA-55, punto 8). POSTGRES_USER es el administrador: solo lo usan
+    # `postgres-setup`, `psql` y pgAdmin.
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -196,6 +241,46 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.pgadmin.rule=Host(`db.local.nutria.com`)"
       - "traefik.http.services.pgadmin.loadbalancer.server.port=80"
+
+  # Roles y bases del Postgres (postgres/bases-y-roles.sql, idempotente): el rol del
+  # backend, la base del corpus con sus dos roles y la extensión `vector`. Corre con
+  # el administrador, el único que puede crearlos. `npm run db:bases` desde `nutria/`
+  # (también lo corren `up` y los comandos `db:*`), y deploy-staging.sh antes de cada
+  # despliegue. Las contraseñas salen de este .env.
+  postgres-setup:
+    image: pgvector/pgvector:pg16
+    profiles: [tools]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      # Sin los NOTICE de los IF NOT EXISTS en cada corrida.
+      PGOPTIONS: -c client_min_messages=warning
+    volumes:
+      - ./postgres:/postgres:ro
+    command:
+      - psql
+      - --no-psqlrc
+      - --quiet
+      - -h
+      - postgres
+      - -U
+      - ${POSTGRES_USER}
+      - -d
+      - ${POSTGRES_DB}
+      - -v
+      - db_operativa=${POSTGRES_DB}
+      - -v
+      - backend_user=${BACKEND_DB_USER:?definir BACKEND_DB_USER en .env}
+      - -v
+      - backend_password=${BACKEND_DB_PASSWORD:?definir BACKEND_DB_PASSWORD en .env}
+      - -v
+      - rag_password=${RAG_DB_PASSWORD:?definir RAG_DB_PASSWORD en .env}
+      - -v
+      - rag_lectura_password=${RAG_DB_LECTURA_PASSWORD:?definir RAG_DB_LECTURA_PASSWORD en .env}
+      - -f
+      - /postgres/bases-y-roles.sql
 
   # Cliente psql contra la base del stack (`npm run db:shell` desde la raíz).
   # `profiles` evita que levante con `up`.

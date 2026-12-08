@@ -38,6 +38,14 @@ main() {
   git -C "$ROOT/$repo" reset --hard --quiet origin/staging
   git -C "$ROOT/$repo" log -1 --format='%h %s'
 
+  # Antes de levantar, en todo despliegue (los dos pasos son idempotentes): roles y
+  # bases con el administrador, y el esquema de la base del corpus con su dueño. Así
+  # el backend encuentra su rol y la IA su base, despliegue el repo que despliegue.
+  echo "== Roles y bases"
+  "${COMPOSE[@]}" run --rm postgres-setup
+  echo "== Esquema de la base del corpus"
+  "${COMPOSE[@]}" run --build --rm ia-rag python -m app.rag.esquema
+
   # El backend trae el compose y la config de Traefik: levanta todo el stack
   # (lo que no cambió sale de la cache). Frontend e IA, solo su servicio.
   echo "== Levantando $service"
