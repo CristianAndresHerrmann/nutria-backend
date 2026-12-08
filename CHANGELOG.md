@@ -6,6 +6,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **El backend acepta las citas y la recuperación del RAG** (T49; DA-55; DA-58). `iaProposal.schema.js` valida `proposal.citations[]` (estricta: `field` solo `situational_diagnosis` o `contextual_recommendations`, `fragment_code` `F<n>`, de 1 a 5 oraciones sin repetir; opcional, `[]` por defecto) y `generation.retrieval` (opcional, para un servicio de IA anterior). Además comprueba que cada cita nombre un fragmento de `retrieval.fragments` y oraciones que existan: si no, la generación es una salida inválida (`503 IA_UNAVAILABLE`, `invalid_output`), con su traza.
+  - Las citas y la recuperación todavía no se guardan ni se muestran: quedan para la card de backend y frontend de DA-55.
+  - `GET /health/ia` suma `ia.rag`, lo que informa el `/health` del servicio de IA (`null` si la versión no lo informa).
+  - Contrato de IA regenerado (`src/schemas/fixtures/ia.openapi.json`, versión 0.2.0). La prueba de contrato ignora el tope de entero seguro que Zod pone en los enteros.
+  - Pruebas en `planGeneration.service.test.js`: se acepta una respuesta con citas y recuperación; una cita con un código no enviado, una oración inexistente, un texto que no puede citar, oraciones repetidas, un código mal formado o sin recuperación es una salida inválida.
+
 - **Base del corpus del RAG separada de la operativa** (T47; DA-55, punto 8; DA-57). `postgres/bases-y-roles.sql`, idempotente, crea en el mismo Postgres la base `nutria_rag` con la extensión `vector` y sus dos roles, sin `SUPERUSER`, `CREATEDB` ni `CREATEROLE`: `nutria_rag` (dueño, para la ingesta) y `nutria_rag_lectura` (solo `SELECT`, con la sesión en solo lectura). Ninguna base da `CONNECT` a `PUBLIC`.
   - Lo corre el servicio `postgres-setup` (perfil `tools`) con el administrador: `npm run db:bases` desde `nutria/`, al principio de `up`, `dev` y los comandos `db:*`, y `deploy-staging.sh` antes de cada despliegue, junto con el esquema de `nutria-ia` (servicio `ia-rag`).
   - `ia` recibe solo `RAG_DATABASE_URL`, con el rol de lectura, y espera a `postgres` en estado healthy.
