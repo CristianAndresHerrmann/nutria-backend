@@ -45,7 +45,8 @@ Organizado por capas:
 - `docker-compose.staging.yml` — cambios del compose para staging (ver "Staging").
 - `scripts/deploy-staging.sh` — despliegue en la VM de staging; lo ejecuta `cd-staging.yml` por SSH.
 - `.github/workflows/ci.yml` — integración continua (ver "Integración continua"); `cd-staging.yml` — despliegue a staging (ver "Staging").
-- `docker-compose.yml` — orquesta el stack (proxy, frontend, backend, ia, postgres, pgadmin; más `psql` e `ia-test` bajo el perfil `tools`). El proyecto se nombra explícitamente `nutria` (campo `name:`) para que las imágenes y contenedores se llamen `nutria-frontend`, `nutria-backend`, `nutria-ia`, etc., en lugar de heredar el nombre de esta carpeta.
+- `postgres/bases-y-roles.sql` — roles y bases del Postgres (ver "Bases y roles de Postgres"); lo corre el servicio `postgres-setup`.
+- `docker-compose.yml` — orquesta el stack (proxy, frontend, backend, ia, postgres, pgadmin; más `psql`, `postgres-setup`, `ia-test`, `ia-rag` e `ia-corpus` bajo el perfil `tools`). El proyecto se nombra explícitamente `nutria` (campo `name:`) para que las imágenes y contenedores se llamen `nutria-frontend`, `nutria-backend`, `nutria-ia`, etc., en lugar de heredar el nombre de esta carpeta.
 
 ## Variables de entorno
 
@@ -59,7 +60,7 @@ cp ../nutria-frontend/.env.example ../nutria-frontend/.env
 cp ../nutria-ia/.env.example ../nutria-ia/.env
 ```
 
-Completar `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` y `JWT_SECRET` con valores propios del entorno local. Si no se define `CORS_ORIGIN`, el backend permite `http://local.nutria.com` y `http://localhost:5173`; solo hace falta configurarlo si el frontend corre en otro origen. Swagger usa el mismo origen que sirve la documentación, así que no necesita sumar su dominio al CORS. `IA_SERVICE_URL` es el hostname interno de Docker con el que el backend alcanza al servicio de IA; ningún navegador lo usa. `IA_TIMEOUT_MS` (opcional: por defecto 3000, igual que en `.env.example`) es cuánto espera el backend al servicio de IA antes de darlo por no disponible. `IA_GENERATION_TIMEOUT_MS` (opcional: si no se define vale 30000) es lo mismo para la generación de un plan, que tarda más; tiene que superar el `AI_PROVIDER_TIMEOUT_SECONDS` de nutria-ia (25 s por defecto). Ninguno de los `.env` se versiona (están excluidos en el `.gitignore` de cada repo); solo se versiona el `.env.example` correspondiente.
+Completar `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `BACKEND_DB_USER`, `BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD`, `RAG_DB_LECTURA_PASSWORD` y `JWT_SECRET` con valores propios del entorno local. Las contraseñas de la base van dentro de URLs de conexión: solo letras, dígitos, `-` y `_`. Qué es cada rol: "Bases y roles de Postgres". Si no se define `CORS_ORIGIN`, el backend permite `http://local.nutria.com` y `http://localhost:5173`; solo hace falta configurarlo si el frontend corre en otro origen. Swagger usa el mismo origen que sirve la documentación, así que no necesita sumar su dominio al CORS. `IA_SERVICE_URL` es el hostname interno de Docker con el que el backend alcanza al servicio de IA; ningún navegador lo usa. `IA_TIMEOUT_MS` (opcional: por defecto 3000, igual que en `.env.example`) es cuánto espera el backend al servicio de IA antes de darlo por no disponible. `IA_GENERATION_TIMEOUT_MS` (opcional: si no se define vale 30000) es lo mismo para la generación de un plan, que tarda más; tiene que superar el `AI_PROVIDER_TIMEOUT_SECONDS` de nutria-ia (25 s por defecto). Ninguno de los `.env` se versiona (están excluidos en el `.gitignore` de cada repo); solo se versiona el `.env.example` correspondiente.
 
 `LOGIN_RATE_LIMIT_MAX` y `LOGIN_RATE_LIMIT_WINDOW_MS` son opcionales: cuántos intentos de login fallidos se aceptan por IP y en qué ventana (por defecto, 10 cada 15 minutos).
 
@@ -104,10 +105,36 @@ Esto levanta seis servicios: `proxy` (Traefik), `frontend`, `backend`, `ia`, `po
 | `backend`  | http://api.local.nutria.com | API principal (este repo) |
 | `ia`       | http://ia.local.nutria.com  | Servicio de IA (`/docs` para su Swagger propio, generado por FastAPI) |
 | documentación | http://swagger.local.nutria.com | Swagger UI con los endpoints del `backend` y los del `ia` en un mismo lugar, con un selector arriba a la derecha para cambiar de servicio. La sirve el contenedor del `backend`, no es un servicio aparte, y no se monta cuando `NODE_ENV=production`. |
-| `postgres` | localhost:5433 → 5432 en el contenedor | Imagen `pgvector/pgvector:pg16` (Postgres estándar; la extensión pgvector queda disponible pero no se activa en este incremento). No pasa por el proxy porque no es HTTP. |
+| `postgres` | localhost:5433 → 5432 en el contenedor | Imagen `pgvector/pgvector:pg16`, con la base operativa y la del corpus del RAG (ver "Bases y roles de Postgres"). No pasa por el proxy porque no es HTTP. |
 | `pgadmin`  | http://db.local.nutria.com  | pgAdmin 4, sin login, con el servidor `NutrIA (local)` ya registrado a partir de las credenciales de `.env`. |
 
 > El puerto host de `postgres` se publica en **5433** (no 5432) para no chocar con una instalación local de Postgres que ya pudiera estar corriendo en la máquina. La comunicación entre contenedores (`backend` → `postgres`) sigue usando el puerto interno 5432 y no se ve afectada.
+
+### Bases y roles de Postgres
+
+El Postgres del stack tiene dos bases, cada una con sus roles (DA-55, punto 8; DA-57):
+
+| Rol | Variables | Base | Lo usa |
+|---|---|---|---|
+| `POSTGRES_USER` (superusuario) | `POSTGRES_USER`, `POSTGRES_PASSWORD` | todas | Solo `postgres-setup`, `psql` (`npm run db:shell`) y pgAdmin |
+| `BACKEND_DB_USER` (por ejemplo `nutria_app`) | `BACKEND_DB_USER`, `BACKEND_DB_PASSWORD` | `POSTGRES_DB` (y `nutria_test`), de la que es dueño | El backend: la app, las migraciones, el seed y los tests |
+| `nutria_rag` | `RAG_DB_PASSWORD` | `nutria_rag`, de la que es dueño | `nutria-ia`: esquema e ingesta (`RAG_INGEST_DATABASE_URL`) |
+| `nutria_rag_lectura` | `RAG_DB_LECTURA_PASSWORD` | `nutria_rag`, solo `SELECT` | El servicio `ia` en marcha (`RAG_DATABASE_URL`) |
+
+Ninguna base da `CONNECT` a `PUBLIC`, y solo el administrador es superusuario: el
+backend no puede conectarse a `nutria_rag`, ni los roles del corpus a la base
+operativa. El compose le pasa a `ia` solo la URL de lectura; la de la ingesta la
+reciben `ia-rag` e `ia-test`. El backend carga todo `.env` (`env_file`), así que el
+compose le vacía `POSTGRES_PASSWORD` y las contraseñas de los roles: solo conserva
+su `DATABASE_URL`.
+
+`postgres/bases-y-roles.sql` crea los roles, la base `nutria_rag`, sus permisos y la
+extensión `vector`, y pasa la base operativa y sus objetos al rol del backend. Es
+idempotente, y en cada corrida deja las contraseñas iguales al `.env`. Lo corre el
+servicio `postgres-setup` con el administrador: `npm run db:bases` desde `nutria/`,
+también al principio de `npm run up` y de los comandos `db:*`, y `deploy-staging.sh`
+antes de cada despliegue. Las tablas de `nutria_rag` no son de Prisma: las crea el
+esquema versionado de `nutria-ia` (`npm run rag:esquema`).
 
 ### Configurar los virtual hosts
 
@@ -200,7 +227,9 @@ PR no se puede mergear con ese check en rojo.
 
 No usa secrets ni variables de GitHub. Levanta un Postgres `pgvector/pgvector:pg16`
 vacío como servicio, con credenciales efímeras escritas en el workflow, y
-`JWT_SECRET` para los tests lo fija `vitest.config.js`.
+`JWT_SECRET` para los tests lo fija `vitest.config.js`. Antes de migrar corre
+`postgres/bases-y-roles.sql` con el administrador, y todo lo demás usa el rol del
+backend, como en local.
 
 Cada paso, y cómo reproducirlo en local (desde esta carpeta, con el stack de
 Compose; o con el script equivalente desde la carpeta raíz `nutria/`):
@@ -208,6 +237,7 @@ Compose; o con el script equivalente desde la carpeta raíz `nutria/`):
 | Paso de la CI | En local |
 |---|---|
 | `npm ci` | Lo hace el build de la imagen (`docker compose build backend`). |
+| Roles y bases (`postgres/bases-y-roles.sql`) | `npm run db:bases` desde `nutria/`. |
 | `npx prisma validate` | `docker compose run --build --rm --no-deps backend npx prisma validate` |
 | `npx prisma migrate deploy` sobre base vacía | `npm run db:reset` desde `nutria/`. **Borra la base local**: aplica todas las migraciones desde cero y corre el seed. |
 | `npm run seed` | Incluido en `db:reset`; sobre una base existente, `npm run db:seed` desde `nutria/`. |
@@ -220,7 +250,9 @@ La integración deriva una conexión a `nutria_test` desde `DATABASE_URL`, o ace
 `TEST_DATABASE_URL` si apunta a esa misma base y al schema `public`. El runner
 valida el destino antes de ejecutar `prisma migrate reset --force --skip-seed`.
 Cada test limpia las tablas y crea sus fixtures ficticias; el seed se verifica en
-una prueba aparte. La suite unitaria sigue sin necesitar Postgres.
+una prueba aparte. `scripts/database-isolation.int.test.js` verifica que el rol de
+`DATABASE_URL` no es superusuario y que Postgres le niega la conexión a
+`nutria_rag`. La suite unitaria sigue sin necesitar Postgres.
 
 La suite unitaria incluye `src/schemas/iaProposal.contract.test.js` (AUD-004):
 compara los enums de Prisma y las restricciones de la propuesta Zod con la copia
@@ -261,7 +293,8 @@ Un push a `staging` en cualquiera de los tres repos dispara su `cd-staging.yml`
 1. Corre el `ci.yml` del repo; si falla, no se despliega.
 2. Entra por SSH a la VM con la clave de despliegue. Esa clave solo puede ejecutar
    `scripts/deploy-staging.sh`, que recibe el servicio (`backend`, `frontend` o `ia`),
-   deja el repo igual a `origin/staging` y rebuildea ese servicio. El del backend
+   deja el repo igual a `origin/staging`, corre `postgres-setup` (roles y bases) y el
+   esquema de la base del corpus (`ia-rag`), y rebuildea ese servicio. El del backend
    levanta todo el stack, porque el compose y Traefik viven en este repo. Un lock
    evita dos despliegues a la vez.
 3. Smoke test por HTTPS: `/health` y `/health/ia` del backend, la página del frontend.
@@ -289,7 +322,9 @@ Configuración en GitHub (Environment `staging` de cada repo, restringido a la r
    antes del primer despliegue.
 2. Crear los `.env` (no se versionan):
    - `nutria-backend/.env` a partir de `.env.example`, con `NODE_ENV=production`
-     (oculta Swagger), `JWT_SECRET` y `POSTGRES_PASSWORD` propios de staging,
+     (oculta Swagger), `JWT_SECRET`, `POSTGRES_PASSWORD`, `BACKEND_DB_USER`,
+     `BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD` y `RAG_DB_LECTURA_PASSWORD` propios de
+     staging,
      `CORS_ORIGIN=https://<APP_HOST>`, y las variables de la sección "Solo staging":
      `APP_HOST`, `ACME_EMAIL`, `SEED_PASSWORD`, `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
    - `nutria-ia/.env` a partir de su `.env.example`, con el proveedor real (DA-12):
@@ -301,6 +336,8 @@ Configuración en GitHub (Environment `staging` de cada repo, restringido a la r
      compose lo exige.
 3. Primer arranque, seed y cuenta de administrador:
    ```bash
+   dcs run --rm postgres-setup
+   dcs run --build --rm ia-rag python -m app.rag.esquema
    dcs up -d --build
    dcs run --rm backend npm run seed
    dcs run --rm backend npm run create-admin
@@ -315,6 +352,13 @@ Configuración en GitHub (Environment `staging` de cada repo, restringido a la r
    ```
    `restrict` le quita la terminal y los reenvíos; `command=` hace que, pida lo que
    pida, solo corra el script de despliegue.
+
+**VM preparada antes de T47.** Antes de que llegue a `staging` la versión con la
+base del corpus, agregar al `nutria-backend/.env` de la VM `BACKEND_DB_USER`,
+`BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD` y `RAG_DB_LECTURA_PASSWORD`. Sin ellas, el
+compose corta con "definir … en .env" y el despliegue falla sin tocar lo que corre. El
+primer pase necesita un orden entre los repos: ver
+`nutria/docs/despliegue-a-staging-incremento-4.md`.
 
 ### Operación
 
