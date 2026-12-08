@@ -26,6 +26,21 @@ const proposedMealSchema = z.strictObject({
     .max(10),
 });
 
+// Cita de una afirmación clínica (T49, DA-55): el fragmento enviado en el prompt y
+// los números de sus oraciones. Solo los dos textos que pueden tener afirmaciones
+// clínicas citan.
+const fragmentCode = z.string().regex(/^F\d+$/);
+
+const citationSchema = z.strictObject({
+  field: z.enum(['situational_diagnosis', 'contextual_recommendations']),
+  fragment_code: fragmentCode,
+  sentences: z
+    .array(z.int().min(1))
+    .min(1)
+    .max(5)
+    .refine((sentences) => new Set(sentences).size === sentences.length, 'Oraciones repetidas'),
+});
+
 const planProposalSchema = z.strictObject({
   situational_diagnosis: proposalText,
   introduction: proposalText,
@@ -34,6 +49,33 @@ const planProposalSchema = z.strictObject({
   contextual_recommendations: proposalText,
   thematic_recommendations: proposalText,
   meals: z.array(proposedMealSchema).min(1).max(4),
+  citations: z.array(citationSchema).max(20).default([]),
+});
+
+// Lo que la IA recuperó del corpus y envió en el prompt (T49). Opcional: un
+// servicio de IA anterior a T49 no lo manda.
+const retrievedFragmentSchema = z.object({
+  code: fragmentCode,
+  fragment_id: z.string().min(1),
+  document_id: z.string().min(1),
+  title: z.string().min(1),
+  organization: z.string().min(1),
+  year: z.int(),
+  page: z.int(),
+  url: z.string().min(1),
+  score: z.number(),
+  sentences: z.array(z.string()).min(1),
+});
+
+const retrievalInfoSchema = z.object({
+  status: z.enum(['ok', 'empty', 'disabled', 'unavailable']),
+  reason: z.enum(['database', 'timeout', 'model']).nullish(),
+  corpus_version: z.string().nullish(),
+  embedding_model: z.string().min(1),
+  query_version: z.string().min(1),
+  queries: z.array(z.string()).default([]),
+  duration_ms: z.int().nonnegative(),
+  fragments: z.array(retrievedFragmentSchema).max(10).default([]),
 });
 
 // Datos de la llamada al proveedor que se registran en ai_generation (RF-41,
@@ -48,12 +90,36 @@ const generationInfoSchema = z.object({
   output_tokens: z.number().int().nonnegative().nullish(),
   reasoning_tokens: z.number().int().nonnegative().nullish(),
   raw_response: z.string().nullish(),
+  retrieval: retrievalInfoSchema.optional(),
 });
 
 // Una propuesta usable siempre trae la respuesta cruda (ai_generation_response_chk).
-const planProposalResponseSchema = z.object({
-  proposal: planProposalSchema,
-  generation: generationInfoSchema.extend({ raw_response: z.string() }),
-});
+// Cada cita nombra un fragmento enviado y oraciones que existen: la IA ya lo
+// valida, y el backend lo vuelve a comprobar porque arma el texto citado con esas
+// oraciones.
+const planProposalResponseSchema = z
+  .object({
+    proposal: planProposalSchema,
+    generation: generationInfoSchema.extend({ raw_response: z.string() }),
+  })
+  .superRefine(({ proposal, generation }, ctx) => {
+    const fragments = new Map((generation.retrieval?.fragments ?? []).map((f) => [f.code, f]));
+    proposal.citations.forEach((citation, index) => {
+      const fragment = fragments.get(citation.fragment_code);
+      if (!fragment) {
+        ctx.addIssue({ code: 'custom', path: ['proposal', 'citations', index, 'fragment_code'], message: 'Código de fragmento no enviado' });
+        return;
+      }
+      citation.sentences.forEach((sentence, position) => {
+        if (sentence > fragment.sentences.length) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['proposal', 'citations', index, 'sentences', position],
+            message: 'Oración inexistente en el fragmento',
+          });
+        }
+      });
+    });
+  });
 
 module.exports = { planProposalResponseSchema, generationInfoSchema };

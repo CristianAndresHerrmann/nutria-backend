@@ -20,6 +20,8 @@ function validationShape(schema, document) {
   for (const key of Object.keys(schema).sort()) {
     if (ANNOTATIONS.has(key)) continue;
     const value = schema[key];
+    // Zod acota los enteros al rango seguro de JS; Pydantic no los acota.
+    if ((key === 'minimum' || key === 'maximum') && Math.abs(value) === Number.MAX_SAFE_INTEGER) continue;
     if (key === 'properties') {
       result.properties = Object.fromEntries(Object.keys(value).sort().map((name) => [name, validationShape(value[name], document)]));
     } else if (key === 'anyOf' || key === 'oneOf') {

@@ -677,6 +677,21 @@ const schemas = {
               'test del CD falla con ese valor o con `null` (versión de la IA que no lo informa).',
           },
           model: { type: 'string', nullable: true, example: 'gpt-6-luna', description: 'Modelo configurado (`AI_MODEL`).' },
+          rag: {
+            type: 'object',
+            nullable: true,
+            description:
+              'Estado del RAG del servicio de IA (T49): si está habilitado, la base del corpus, el modelo de ' +
+              'embeddings, la versión del corpus y la cantidad de fragmentos. `null` si la versión de la IA no lo ' +
+              'informa. La IA responde aunque el RAG no esté disponible: genera sin bibliografía.',
+            properties: {
+              enabled: { type: 'boolean', example: true },
+              database: { type: 'string', enum: ['ok', 'unavailable'], example: 'ok' },
+              model: { type: 'string', enum: ['ok', 'unavailable'], example: 'ok' },
+              corpus_version: { type: 'string', nullable: true, example: 'corpus-v2' },
+              fragments: { type: 'integer', nullable: true, example: 1597 },
+            },
+          },
           latencyMs: { type: 'integer', example: 12 },
         },
       },

@@ -72,6 +72,40 @@ function proposalFor(context) {
   };
 }
 
+// Como responde nutria-ia desde T49: un fragmento recuperado y una cita suya.
+const RETRIEVAL = {
+  status: 'ok',
+  reason: null,
+  corpus_version: 'corpus-v2',
+  embedding_model: 'intfloat/multilingual-e5-small@ficticio',
+  query_version: 'consulta_v1',
+  queries: ['alimentos que conviene priorizar en el almuerzo de una persona con diabetes'],
+  duration_ms: 120,
+  fragments: [
+    {
+      code: 'F1',
+      fragment_id: 'frag-1',
+      document_id: '08',
+      title: 'Guía ficticia',
+      organization: 'Organismo ficticio',
+      year: 2020,
+      page: 12,
+      url: 'https://example.org/guia.pdf',
+      score: 0.9,
+      sentences: ['Primera oración.', 'Segunda oración.'],
+    },
+  ],
+};
+
+function withCitation(citation) {
+  return vi.fn(async (path, context) => {
+    const response = proposalFor(context);
+    response.proposal.citations = [citation];
+    response.generation = { ...GENERATION, retrieval: RETRIEVAL };
+    return response;
+  });
+}
+
 function controlledError(reason, generation = GENERATION) {
   const error = iaUnavailable(reason);
   error.generation = generation;
@@ -360,6 +394,44 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
       details: { reason: 'invalid_output' },
     });
     expect(planRepository.createGenerated).not.toHaveBeenCalled();
+  });
+
+  it('acepta una propuesta con citas y la recuperación del RAG (T49)', async () => {
+    const postJson = withCitation({ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [1, 2] });
+    const { service, planRepository } = setup({ postJson });
+
+    await service.generate('p-1', 'nutri-1', LUNCH_ONLY);
+
+    expect(planRepository.createGenerated).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['un código no enviado', { field: 'situational_diagnosis', fragment_code: 'F2', sentences: [1] }],
+    ['una oración inexistente', { field: 'situational_diagnosis', fragment_code: 'F1', sentences: [3] }],
+    ['un texto que no puede citar', { field: 'objectives', fragment_code: 'F1', sentences: [1] }],
+    ['oraciones repetidas', { field: 'situational_diagnosis', fragment_code: 'F1', sentences: [1, 1] }],
+    ['un código mal formado', { field: 'situational_diagnosis', fragment_code: 'X1', sentences: [1] }],
+  ])('una cita con %s es una salida inválida', async (_case, citation) => {
+    const { service, planRepository } = setup({ postJson: withCitation(citation) });
+
+    await expect(service.generate('p-1', 'nutri-1', LUNCH_ONLY)).rejects.toMatchObject({
+      status: 503,
+      details: { reason: 'invalid_output' },
+    });
+    expect(planRepository.createGenerated).not.toHaveBeenCalled();
+  });
+
+  it('una cita sin la recuperación del RAG es una salida inválida', async () => {
+    const postJson = vi.fn(async (path, context) => {
+      const response = proposalFor(context);
+      response.proposal.citations = [{ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [1] }];
+      return response;
+    });
+    const { service } = setup({ postJson });
+
+    await expect(service.generate('p-1', 'nutri-1', LUNCH_ONLY)).rejects.toMatchObject({
+      details: { reason: 'invalid_output' },
+    });
   });
 
   it('si no se puede escribir la traza de la falla, el cliente recibe igual el 503 de la IA', async () => {

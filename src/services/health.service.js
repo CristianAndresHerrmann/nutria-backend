@@ -26,6 +26,7 @@ function createHealthService({ iaClient: client }) {
           service: ia.service,
           provider: ia.provider ?? null,
           model: ia.model ?? null,
+          rag: ia.rag ?? null,
           latencyMs: Date.now() - startedAt,
         },
         timestamp: new Date().toISOString(),
