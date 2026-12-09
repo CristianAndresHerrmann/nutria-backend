@@ -4,7 +4,8 @@ const patients = require('./repositories/patient.repository');
 const consultations = require('./repositories/consultation.repository');
 const measurements = require('./repositories/measurement.repository');
 const recipes = require('./repositories/recipe.repository');
-const { prisma, createCatalog, createTenant, snapshotDatabase } = require('./test/integration');
+const plans = require('./repositories/plan.repository');
+const { prisma, createCatalog, createTenant, snapshotDatabase, draftContent, generationData } = require('./test/integration');
 
 let server;
 let baseUrl;
@@ -52,7 +53,7 @@ function resourceCases() {
     condition: { list: `${root}/conditions`, id: records.condition.id, update: `${root}/conditions/${records.condition.id}`, body: conditionBody, create: `${root}/conditions`, remove: `${root}/conditions/${records.condition.id}` },
     consultation: { list: `${root}/consultations`, detail: `${root}/consultations/${records.consultation.id}`, id: records.consultation.id, update: `${root}/consultations/${records.consultation.id}`, body: consultationBody, create: `${root}/consultations` },
     measurement: { list: `${root}/measurements`, id: records.measurement.id, update: `${root}/measurements/${records.measurement.id}`, body: measurementBody, create: `${root}/measurements`, remove: `${root}/measurements/${records.measurement.id}` },
-    plan: { list: `${root}/plans`, detail: `${root}/plans/${records.plan.id}`, id: records.plan.id, update: `${root}/plans/${records.plan.id}`, body: { introduction: 'Cambio ficticio', meals: [] }, create: `${root}/plans/generate`, createBody: { mealTypes: ['lunch'] } },
+    plan: { list: `${root}/plans`, detail: `${root}/plans/${records.plan.id}`, id: records.plan.id, update: `${root}/plans/${records.plan.id}`, body: { introduction: 'Cambio ficticio', meals: [], citationIds: [] }, create: `${root}/plans/generate`, createBody: { mealTypes: ['lunch'] } },
     recipe: { list: '/recipes', detail: `/recipes/${records.recipe.id}`, id: records.recipe.id, update: `/recipes/${records.recipe.id}`, body: recipeBody },
   };
 }
@@ -100,6 +101,98 @@ describe('API real + Postgres — aislamiento por nutricionista', () => {
         expect((await request(resource.detail.replace(owner.patient.id, other.patient.id), other.nutritionist)).status).toBe(404);
       }
     }
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+});
+
+// T50: las citas de un plan generado con RAG, por la API real. Datos ficticios.
+describe('Citas del plan — API real + Postgres', () => {
+  const RETRIEVAL = {
+    status: 'ok', reason: null, corpus_version: 'corpus-ficticio', embedding_model: 'modelo-ficticio',
+    query_version: 'consulta_v1', queries: [], duration_ms: 10, fragments: [],
+  };
+
+  function citation(field, position) {
+    return {
+      field, position, fragmentCode: 'F1', fragmentId: 'frag-1', documentId: 'doc-1', title: 'Guía ficticia',
+      organization: 'Organismo ficticio', year: 2020, page: 7, url: 'https://example.org/guia.pdf',
+      sentenceNumbers: [1], sentences: ['Oración ficticia.'],
+    };
+  }
+
+  function generateFor(tenant) {
+    return plans.createGenerated(tenant.nutritionist.id, {
+      patientId: tenant.patient.id,
+      ...draftContent(),
+      citations: [citation('situational_diagnosis', 0), citation('contextual_recommendations', 1)],
+      generation: generationData({ retrievalStatus: 'ok', retrieval: RETRIEVAL }),
+    });
+  }
+
+  const planPath = (tenant, plan) => `/patients/${tenant.patient.id}/plans/${plan.id}`;
+  const body = (citationIds) => ({ situationalDiagnosis: 'Diagnóstico editado', meals: [], citationIds });
+
+  it('el editor recibe las citas vigentes y el estado de la recuperación, sin la traza interna', async () => {
+    const plan = await generateFor(owner);
+
+    const { status, body: detail } = await request(planPath(owner, plan));
+
+    expect(status).toBe(200);
+    expect(detail.generation.retrievalStatus).toBe('ok');
+    expect(detail.citations).toEqual([
+      { id: expect.any(String), field: 'situationalDiagnosis', title: 'Guía ficticia', organization: 'Organismo ficticio', year: 2020, page: 7, sentences: ['Oración ficticia.'] },
+      { id: expect.any(String), field: 'contextualRecommendations', title: 'Guía ficticia', organization: 'Organismo ficticio', year: 2020, page: 7, sentences: ['Oración ficticia.'] },
+    ]);
+    const serialized = JSON.stringify(detail);
+    for (const internal of ['"retrieval"', 'fragmentId', 'removedAt', 'contextSent', 'rawResponse']) {
+      expect(serialized).not.toContain(internal);
+    }
+  });
+
+  it('generar → editar el texto y quitar una cita → la traza sigue consultable en la base', async () => {
+    const plan = await generateFor(owner);
+    const [kept, removed] = (await request(planPath(owner, plan))).body.citations;
+
+    const saved = await request(planPath(owner, plan), owner.nutritionist, 'PUT', body([kept.id]));
+
+    expect(saved.status).toBe(200);
+    expect(saved.body.situationalDiagnosis).toBe('Diagnóstico editado');
+    expect(saved.body.citations.map(({ id }) => id)).toEqual([kept.id]);
+    expect(await prisma.planCitation.findUnique({ where: { id: removed.id } })).toMatchObject({ removedAt: expect.any(Date) });
+    expect(await prisma.aiGeneration.findFirst({ where: { planId: plan.id } })).toMatchObject({ retrievalStatus: 'ok', retrieval: RETRIEVAL });
+
+    // Revalidar (abrir de nuevo) no recupera la cita quitada.
+    expect((await request(planPath(owner, plan))).body.citations.map(({ id }) => id)).toEqual([kept.id]);
+  });
+
+  it('no se puede conservar una cita ajena, de otro plan o ya quitada (400), y la base no cambia', async () => {
+    const ownPlan = await generateFor(owner);
+    const foreignPlan = await generateFor(other);
+    const [ownCitation] = (await request(planPath(owner, ownPlan))).body.citations;
+    const foreignCitations = (await request(planPath(other, foreignPlan), other.nutritionist)).body.citations;
+    await request(planPath(owner, ownPlan), owner.nutritionist, 'PUT', body([]));
+    const before = await snapshotDatabase();
+
+    for (const [tenant, plan, ids] of [
+      [other, foreignPlan, [ownCitation.id]],
+      [owner, ownPlan, [foreignCitations[0].id]],
+      [owner, ownPlan, [ownCitation.id]],
+    ]) {
+      const response = await request(planPath(tenant, plan), tenant.nutritionist, 'PUT', body(ids));
+      expect(response.status).toBe(400);
+      expect(response.body.error.details.fields).toHaveProperty('citationIds');
+    }
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('un PUT sin citationIds da 400 y no quita ninguna cita', async () => {
+    const plan = await generateFor(owner);
+    const before = await snapshotDatabase();
+
+    const response = await request(planPath(owner, plan), owner.nutritionist, 'PUT', { meals: [] });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details.fields).toEqual({ citationIds: 'Este campo es obligatorio' });
     expect(await snapshotDatabase()).toEqual(before);
   });
 });
@@ -172,6 +265,7 @@ describe('Selector de recetas de un plan — API real + Postgres', () => {
     const updated = await request(`/patients/${other.patient.id}/plans/${draft.id}`, other.nutritionist, 'PUT', {
       introduction: 'Cambio ficticio',
       meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'recipe', recipeId: records.recipe.id }] }] }],
+      citationIds: [],
     });
     expect(updated.status).toBe(400);
     expect(await snapshotDatabase()).toEqual(before);
@@ -253,7 +347,7 @@ describe('Edición del borrador — API real + Postgres (T40, RF-46)', () => {
     const otherFood = await prisma.food.create({ data: { name: 'Otro alimento ficticio', foodGroupId: catalog.group.id } });
     const blocking = ({ findings }) => findings.filter(({ severity }) => severity === 'blocking').map(({ type }) => type);
     const save = (items) => request(path, owner.nutritionist, 'PUT', {
-      introduction: 'Borrador ficticio', meals: [{ mealType: 'lunch', options: [{ items }] }],
+      introduction: 'Borrador ficticio', meals: [{ mealType: 'lunch', options: [{ items }] }], citationIds: [],
     });
 
     // El paciente es alérgico a catalog.food, que también es ingrediente de la receta.
@@ -289,6 +383,7 @@ describe('Edición del borrador — API real + Postgres (T40, RF-46)', () => {
 
     const saved = await request(path, owner.nutritionist, 'PUT', {
       introduction: 'Borrador ficticio', meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'food', foodId: moderated.id }] }] }],
+      citationIds: [],
     });
     expect(saved.status).toBe(200);
     expect(ruleFindings(saved.body)).toEqual([
@@ -326,6 +421,7 @@ describe('Curación del catálogo por el administrador — API real + Postgres (
     const planPath = `/patients/${owner.patient.id}/plans/${records.plan.id}`;
     const saved = await request(planPath, owner.nutritionist, 'PUT', {
       introduction: 'Borrador ficticio', meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'food', foodId }] }] }],
+      citationIds: [],
     });
     expect(saved.status).toBe(200);
 

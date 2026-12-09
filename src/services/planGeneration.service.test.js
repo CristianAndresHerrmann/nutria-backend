@@ -197,6 +197,7 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
       result: 'success',
       validationResult: 'blocking',
     });
+    expect(data.citations).toEqual([]);
   });
 
   it('llama al servicio de IA por POST /plan-proposals con el tope propio de la generación', async () => {
@@ -396,13 +397,61 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
     expect(planRepository.createGenerated).not.toHaveBeenCalled();
   });
 
-  it('acepta una propuesta con citas y la recuperación del RAG (T49)', async () => {
-    const postJson = withCitation({ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [1, 2] });
+  it('guarda la recuperación en la traza y las citas con el texto armado de las oraciones recuperadas (T50)', async () => {
+    const postJson = withCitation({ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [2, 1] });
     const { service, planRepository } = setup({ postJson });
 
     await service.generate('p-1', 'nutri-1', LUNCH_ONLY);
 
     expect(planRepository.createGenerated).toHaveBeenCalledTimes(1);
+    const [, data] = planRepository.createGenerated.mock.calls[0];
+    expect(data.generation).toMatchObject({ retrievalStatus: 'ok', retrieval: RETRIEVAL });
+    expect(data.citations).toEqual([
+      {
+        field: 'situational_diagnosis',
+        position: 0,
+        fragmentCode: 'F1',
+        fragmentId: 'frag-1',
+        documentId: '08',
+        title: 'Guía ficticia',
+        organization: 'Organismo ficticio',
+        year: 2020,
+        page: 12,
+        url: 'https://example.org/guia.pdf',
+        sentenceNumbers: [2, 1],
+        sentences: ['Segunda oración.', 'Primera oración.'],
+      },
+    ]);
+  });
+
+  it('con la recuperación caída guarda el estado y el motivo, sin citas (DA-55, punto 5)', async () => {
+    const unavailable = { ...RETRIEVAL, status: 'unavailable', reason: 'timeout', corpus_version: null, fragments: [] };
+    const postJson = vi.fn(async (path, context) => ({
+      ...proposalFor(context),
+      generation: { ...GENERATION, retrieval: unavailable },
+    }));
+    const { service, planRepository } = setup({ postJson });
+
+    await service.generate('p-1', 'nutri-1', LUNCH_ONLY);
+
+    const [, data] = planRepository.createGenerated.mock.calls[0];
+    expect(data.generation).toMatchObject({ retrievalStatus: 'unavailable', retrieval: unavailable });
+    expect(data.generation.retrieval.reason).toBe('timeout');
+    expect(data.citations).toEqual([]);
+  });
+
+  it('una falla del proveedor con recuperación la registra en la traza sin plan (DA-31)', async () => {
+    const postJson = vi.fn(async () => {
+      throw controlledError('provider_error', { ...GENERATION, retrieval: RETRIEVAL });
+    });
+    const { service, planRepository } = setup({ postJson });
+
+    await expect(service.generate('p-1', 'nutri-1', LUNCH_ONLY)).rejects.toMatchObject({ status: 503 });
+    expect(planRepository.recordFailedGeneration).toHaveBeenCalledWith(
+      'p-1',
+      'nutri-1',
+      expect.objectContaining({ result: 'provider_error', retrievalStatus: 'ok', retrieval: RETRIEVAL }),
+    );
   });
 
   it.each([
@@ -419,6 +468,12 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
       details: { reason: 'invalid_output' },
     });
     expect(planRepository.createGenerated).not.toHaveBeenCalled();
+    // La propuesta rechazada conserva lo que se recuperó (T50).
+    expect(planRepository.recordFailedGeneration).toHaveBeenCalledWith(
+      'p-1',
+      'nutri-1',
+      expect.objectContaining({ result: 'invalid_response', retrievalStatus: 'ok', retrieval: RETRIEVAL }),
+    );
   });
 
   it('una cita sin la recuperación del RAG es una salida inválida', async () => {

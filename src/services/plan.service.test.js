@@ -44,6 +44,8 @@ const STORED_PLAN = {
     },
   ],
   findings: [],
+  // Las citas vigentes, como las trae PLAN_INCLUDE (T50).
+  citations: [{ id: 'cita-1', field: 'situational_diagnosis' }],
 };
 
 const lunch = (items) => [{ mealType: 'lunch', instructions: null, options: [{ description: null, items }] }];
@@ -127,7 +129,7 @@ describe('plan.service.update — edición del borrador', () => {
       { type: 'unrecognized', originalText: 'Mate cocido' },
     ]);
 
-    await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, meals });
+    await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds: [], meals });
 
     expect(planRepository.replaceDraft).toHaveBeenCalledTimes(1);
     const [id, patientId, nutritionistId, data] = planRepository.replaceDraft.mock.calls[0];
@@ -152,7 +154,7 @@ describe('plan.service.update — edición del borrador', () => {
       { mealType: 'dinner', instructions: 'Liviana', options: [] },
     ];
 
-    await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, meals });
+    await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds: [], meals });
 
     const [, , , data] = planRepository.replaceDraft.mock.calls[0];
     expect(data.meals.map(({ mealType, instructions, options }) => [mealType, instructions, options.length])).toEqual([
@@ -167,6 +169,7 @@ describe('plan.service.update — edición del borrador', () => {
 
     await service.update('p-1', 'plan-1', 'nutri-1', {
       ...TEXTS,
+      citationIds: [],
       meals: lunch([
         { type: 'food', foodId: 'pera' },
         { type: 'recipe', recipeId: 'vieja' },
@@ -185,8 +188,8 @@ describe('plan.service.update — edición del borrador', () => {
 
     async function saveTwice(first, second) {
       const { service, planRepository } = setup({ conditions: [POLLO_ALLERGY] });
-      await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, meals: lunch(first) });
-      await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, meals: lunch(second) });
+      await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds: [], meals: lunch(first) });
+      await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds: [], meals: lunch(second) });
       return planRepository.replaceDraft.mock.calls.map(([, , , data]) => data);
     }
 
@@ -242,7 +245,7 @@ describe('plan.service.update — edición del borrador', () => {
     const { service, planRepository } = setup();
     const meals = lunch([{ type: 'food', foodId: 'pollo' }, item]);
 
-    const error = await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, meals }).catch((caught) => caught);
+    const error = await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds: [], meals }).catch((caught) => caught);
 
     expect(error).toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
     expect(error.details.fields.meals).toBe(`Opción 1 del almuerzo, ítem 2: ${reason}`);
@@ -256,10 +259,36 @@ describe('plan.service.update — edición del borrador', () => {
     const { service, planRepository } = setup();
     planRepository.findByIdForPatient.mockResolvedValueOnce({ ...STORED_PLAN, meals: [] });
 
-    await expect(service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, meals: lunch([item]) })).rejects.toMatchObject({
+    await expect(service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds: [], meals: lunch([item]) })).rejects.toMatchObject({
       status: 400,
       details: { fields: { meals: `Opción 1 del almuerzo, ítem 1: ${reason}` } },
     });
+    expect(planRepository.replaceDraft).not.toHaveBeenCalled();
+  });
+
+  // T50: el profesional conserva o quita las citas; editar los textos no las toca.
+  it.each([
+    ['conserva una cita vigente', ['cita-1']],
+    ['quita una cita al no mandarla', []],
+  ])('%s: pasa citationIds aparte de los textos', async (_, citationIds) => {
+    const { service, planRepository } = setup();
+
+    await service.update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds, meals: [] });
+
+    const [, , , data] = planRepository.replaceDraft.mock.calls[0];
+    expect(data.citationIds).toEqual(citationIds);
+    expect(data.fields).toEqual(TEXTS);
+  });
+
+  it('una cita que no es vigente en este plan da 400 en details.fields.citationIds y no escribe', async () => {
+    const { service, planRepository } = setup();
+
+    const error = await service
+      .update('p-1', 'plan-1', 'nutri-1', { ...TEXTS, citationIds: ['cita-1', 'cita-de-otro-plan'], meals: [] })
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    expect(error.details.fields.citationIds).toBe('Hay citas que no son de este plan o ya se quitaron');
     expect(planRepository.replaceDraft).not.toHaveBeenCalled();
   });
 
@@ -269,7 +298,7 @@ describe('plan.service.update — edición del borrador', () => {
   ])('un plan %s da 404 sin escribir nada', async (_, patientId, nutritionistId) => {
     const { service, planRepository } = setup();
 
-    await expect(service.update(patientId, 'plan-1', nutritionistId, { ...TEXTS, meals: [] })).rejects.toMatchObject({
+    await expect(service.update(patientId, 'plan-1', nutritionistId, { ...TEXTS, citationIds: [], meals: [] })).rejects.toMatchObject({
       status: 404,
     });
     expect(planRepository.replaceDraft).not.toHaveBeenCalled();

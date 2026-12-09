@@ -167,7 +167,9 @@ router.get(
  *       receta dados de baja que ya estaban en el plan se pueden conservar, pero no agregar. Un error
  *       en un ítem se informa en `details.fields.meals`, con la opción y el ítem en el mensaje. Los
  *       ids de comidas, opciones, ítems y hallazgos se regeneran en cada guardado: el cliente usa
- *       los de la respuesta.
+ *       los de la respuesta. `citationIds` lista las citas vigentes que se conservan (T50): una
+ *       que no está se quita y queda en la trazabilidad; editar los textos no toca las citas. Una
+ *       cita que no es vigente en este plan se informa en `details.fields.citationIds`.
  *     security:
  *       - bearerAuth: []
  *     parameters:

@@ -15,6 +15,31 @@ function createGenerated(content = draftContent(), generation = generationData()
   return plans.createGenerated(owner.nutritionist.id, { patientId: owner.patient.id, ...content, generation });
 }
 
+// Recuperación y citas ficticias, con la forma que arma planGeneration (T50).
+const RETRIEVAL = {
+  status: 'ok', reason: null, corpus_version: 'corpus-ficticio', embedding_model: 'modelo-ficticio',
+  query_version: 'consulta_v1', queries: ['consulta ficticia'], duration_ms: 50,
+  fragments: [{
+    code: 'F1', fragment_id: 'frag-1', document_id: 'doc-1', title: 'Guía ficticia', organization: 'Organismo ficticio',
+    year: 2020, page: 7, url: 'https://example.org/guia.pdf', score: 0.9, sentences: ['Oración uno.', 'Oración dos.'],
+  }],
+};
+
+function citationData(field, position, number) {
+  return {
+    field, position, fragmentCode: 'F1', fragmentId: 'frag-1', documentId: 'doc-1', title: 'Guía ficticia',
+    organization: 'Organismo ficticio', year: 2020, page: 7, url: 'https://example.org/guia.pdf',
+    sentenceNumbers: [number], sentences: [RETRIEVAL.fragments[0].sentences[number - 1]],
+  };
+}
+
+function createWithCitations() {
+  return createGenerated(
+    { ...draftContent(), citations: [citationData('situational_diagnosis', 0, 1), citationData('contextual_recommendations', 1, 2)] },
+    generationData({ retrievalStatus: 'ok', retrieval: RETRIEVAL }),
+  );
+}
+
 function deferred() {
   let resolve;
   let reject;
@@ -140,7 +165,7 @@ describe('planes contra Postgres — atomicidad y aislamiento', () => {
     expect(await prisma.aiGeneration.count({ where: { planId: original.id } })).toBe(1);
 
     const empty = await plans.replaceDraft(original.id, owner.patient.id, owner.nutritionist.id, {
-      fields: { introduction: null }, meals: [], findings: [],
+      fields: { introduction: null }, meals: [], findings: [], citationIds: [],
     });
     expect(empty).toMatchObject({ introduction: null, meals: [], findings: [] });
   });
@@ -162,7 +187,7 @@ describe('planes contra Postgres — atomicidad y aislamiento', () => {
   });
 
   it('un nutricionista ajeno no lee, reemplaza ni revalida un plan', async () => {
-    const original = await createGenerated();
+    const original = await createWithCitations();
     const before = await snapshotDatabase();
     const foreignId = other.nutritionist.id;
 
@@ -216,6 +241,83 @@ describe('planes contra Postgres — atomicidad y aislamiento', () => {
       generationData({ result: 'timeout', rawResponse: null, validationResult: null })))
       .rejects.toMatchObject({ code: 'P2003' });
     expect(await snapshotDatabase()).toEqual(before);
+  });
+});
+
+describe('recuperación y citas contra Postgres (T50)', () => {
+  it('guarda la recuperación en la traza y las citas colgadas de ella; el plan trae solo las vigentes', async () => {
+    const saved = await createWithCitations();
+
+    const trace = await prisma.aiGeneration.findFirst({ where: { planId: saved.id } });
+    expect(trace).toMatchObject({ retrievalStatus: 'ok', retrieval: RETRIEVAL });
+    expect(saved.aiGenerations[0]).toMatchObject({ retrievalStatus: 'ok' });
+    expect(saved.aiGenerations[0]).not.toHaveProperty('retrieval');
+    expect(saved.citations).toEqual([
+      { id: expect.any(String), field: 'situational_diagnosis', title: 'Guía ficticia', organization: 'Organismo ficticio', year: 2020, page: 7, sentences: ['Oración uno.'] },
+      { id: expect.any(String), field: 'contextual_recommendations', title: 'Guía ficticia', organization: 'Organismo ficticio', year: 2020, page: 7, sentences: ['Oración dos.'] },
+    ]);
+    const rows = await prisma.planCitation.findMany({ where: { planId: saved.id } });
+    expect(rows.every(({ aiGenerationId }) => aiGenerationId === trace.id)).toBe(true);
+  });
+
+  it('quitar una cita y editar el texto no rompen la traza: la cita queda marcada y la recuperación intacta', async () => {
+    const saved = await createWithCitations();
+    const [kept, removed] = saved.citations;
+    const traceBefore = await prisma.aiGeneration.findFirst({ where: { planId: saved.id } });
+
+    const edited = draftContent();
+    edited.fields = { situationalDiagnosis: 'Diagnóstico editado por el profesional' };
+    edited.citationIds = [kept.id];
+    const afterRemoval = await plans.replaceDraft(saved.id, owner.patient.id, owner.nutritionist.id, edited);
+
+    expect(afterRemoval.situationalDiagnosis).toBe('Diagnóstico editado por el profesional');
+    expect(afterRemoval.citations.map(({ id }) => id)).toEqual([kept.id]);
+    const removedRow = await prisma.planCitation.findUnique({ where: { id: removed.id } });
+    expect(removedRow).toMatchObject({ removedAt: expect.any(Date), sentences: ['Oración dos.'] });
+    expect(await prisma.aiGeneration.findFirst({ where: { planId: saved.id } })).toEqual(traceBefore);
+
+    // Otra edición del texto conserva la cita vigente y no cambia cuándo se quitó la otra.
+    const again = draftContent();
+    again.fields = { situationalDiagnosis: 'Segunda edición' };
+    again.citationIds = [kept.id];
+    const afterEdit = await plans.replaceDraft(saved.id, owner.patient.id, owner.nutritionist.id, again);
+    expect(afterEdit.citations.map(({ id }) => id)).toEqual([kept.id]);
+    expect(await prisma.planCitation.findUnique({ where: { id: removed.id } })).toEqual(removedRow);
+  });
+
+  it('una falla registra la recuperación con su estado y motivo, sin plan ni citas', async () => {
+    const unavailable = { ...RETRIEVAL, status: 'unavailable', reason: 'database', corpus_version: null, fragments: [] };
+    const trace = await plans.recordFailedGeneration(owner.patient.id, owner.nutritionist.id, generationData({
+      result: 'invalid_response', rawResponse: 'respuesta ficticia', validationResult: null,
+      retrievalStatus: 'unavailable', retrieval: unavailable,
+    }));
+
+    expect(await prisma.aiGeneration.findUnique({ where: { id: trace.id } })).toMatchObject({
+      planId: null, retrievalStatus: 'unavailable', retrieval: { status: 'unavailable', reason: 'database' },
+    });
+    expect(await prisma.planCitation.count()).toBe(0);
+  });
+
+  it.each([
+    ['el estado sin la recuperación', { retrievalStatus: 'ok' }],
+    ['la recuperación sin el estado', { retrieval: RETRIEVAL }],
+  ])('ai_generation_retrieval_chk rechaza %s', async (_label, overrides) => {
+    await expect(plans.recordFailedGeneration(owner.patient.id, owner.nutritionist.id,
+      generationData({ result: 'timeout', rawResponse: null, validationResult: null, ...overrides })))
+      .rejects.toThrow('ai_generation_retrieval_chk');
+  });
+
+  it.each([
+    ['sin oraciones', { sentenceNumbers: [], sentences: [] }],
+    ['más de cinco oraciones', { sentenceNumbers: [1, 2, 3, 4, 5, 6], sentences: ['a', 'b', 'c', 'd', 'e', 'f'] }],
+    ['un texto por número distinto', { sentenceNumbers: [1, 2], sentences: ['a'] }],
+    ['posición negativa', { position: -1 }],
+  ])('plan_citation_sentences_chk rechaza una cita %s', async (_label, overrides) => {
+    const saved = await createWithCitations();
+    const trace = await prisma.aiGeneration.findFirst({ where: { planId: saved.id } });
+    await expect(prisma.planCitation.create({ data: {
+      ...citationData('situational_diagnosis', 5, 1), planId: saved.id, aiGenerationId: trace.id, ...overrides,
+    } })).rejects.toThrow('plan_citation_sentences_chk');
   });
 });
 

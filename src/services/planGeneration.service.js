@@ -12,6 +12,7 @@ const { allowedCatalog, exceededLimit } = require('../domain/generacion/allowedC
 const { buildGenerationContext } = require('../domain/generacion/buildContext');
 const { resolveProposal, proposalMatchesMealTypes } = require('../domain/generacion/resolveProposal');
 const { clinicalRecommendationsText } = require('../domain/generacion/planTexts');
+const { buildCitations } = require('../domain/generacion/citations');
 const { PLAN_TEXT_MAX_LENGTH } = require('../schemas/plan.schema');
 const { validationResult } = require('../domain/reglas/validatePlan');
 const { planProposalResponseSchema, generationInfoSchema } = require('../schemas/iaProposal.schema');
@@ -45,7 +46,11 @@ const FAILED_RESULTS = {
   invalid_output: AiGenerationResult.invalid_response,
 };
 
-// Columnas de ai_generation a partir de details.generation del servicio.
+// Columnas de ai_generation a partir de details.generation del servicio. La
+// recuperación va entera, como llegó (T50, DA-55): también en las fallas, así
+// una propuesta rechazada por citas inválidas conserva los fragmentos que se le
+// enviaron al proveedor. Sin recuperación (un servicio sin RAG) las dos columnas
+// se omiten y quedan null: Prisma no acepta null en una columna Json.
 function generationRow(info, contextSent) {
   return {
     contextSent,
@@ -57,6 +62,7 @@ function generationRow(info, contextSent) {
     outputTokens: info.output_tokens ?? null,
     reasoningTokens: info.reasoning_tokens ?? null,
     rawResponse: info.raw_response ?? null,
+    ...(info.retrieval && { retrievalStatus: info.retrieval.status, retrieval: info.retrieval }),
   };
 }
 
@@ -66,8 +72,9 @@ function generationRow(info, contextSent) {
 //   3. Valida la respuesta contra el contrato, la resuelve a ítems y la pasa por
 //      el motor de reglas. Copia al plan las recomendaciones clínicas vigentes de
 //      las patologías del paciente, que no redacta la IA (DA-28, DA-43).
-//   4. Guarda el borrador, sus ítems, sus hallazgos y la traza en una sola
-//      transacción (RNF-02: nunca queda un plan a medias).
+//   4. Guarda el borrador, sus ítems, sus hallazgos, sus citas y la traza en una
+//      sola transacción (RNF-02: nunca queda un plan a medias). El texto citado
+//      se arma con las oraciones recuperadas (T50, DA-55).
 // Si la IA falla, responde 503 IA_UNAVAILABLE con reason y no crea ningún plan;
 // la traza de la falla queda sin plan cuando el servicio informó la llamada al
 // proveedor (DA-31). El paciente sale del filtro por el nutricionista del token
@@ -165,6 +172,7 @@ function createPlanGenerationService({
       }
 
       const { fields, meals } = resolveProposal(parsed.data.proposal, codes);
+      const citations = buildCitations(parsed.data.proposal.citations, parsed.data.generation.retrieval);
       const findings = validation.computeFindings({ meals }, inputs);
 
       const pathologyIds = inputs.conditions.map(({ pathologyId }) => pathologyId).filter(Boolean);
@@ -175,6 +183,7 @@ function createPlanGenerationService({
         fields: { ...fields, clinicalRecommendations: clinicalRecommendationsText(clinical, PLAN_TEXT_MAX_LENGTH) },
         meals,
         findings,
+        citations,
         generation: {
           ...generationRow(parsed.data.generation, context),
           result: AiGenerationResult.success,

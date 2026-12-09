@@ -636,12 +636,35 @@ const schemas = {
           'la composición al final de su opción.',
         items: { $ref: '#/components/schemas/Finding' },
       },
+      citations: {
+        type: 'array',
+        description:
+          'Citas vigentes de los textos del plan (T50, DA-55), en el orden de la respuesta de la IA. El texto ' +
+          'citado se arma con las oraciones que recuperó el servicio de IA. Se conservan aunque se edite el ' +
+          'texto; una cita quitada (al no mandarla en `citationIds` del PUT) queda en la trazabilidad y no viaja.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            field: {
+              type: 'string',
+              enum: ['situationalDiagnosis', 'contextualRecommendations'],
+              description: 'El texto del plan al que corresponde la cita.',
+            },
+            title: { type: 'string', example: 'Guías alimentarias ficticias' },
+            organization: { type: 'string', example: 'Organismo ficticio' },
+            year: { type: 'integer', example: 2020 },
+            page: { type: 'integer', example: 12, description: 'Página del PDF de la obra.' },
+            sentences: { type: 'array', items: { type: 'string' }, description: 'Las oraciones citadas.' },
+          },
+        },
+      },
       generation: {
         type: 'object',
         nullable: true,
         description:
-          'Resumen de la generación que originó el plan (RF-41), o `null`. El contexto enviado y la ' +
-          'respuesta cruda quedan en la trazabilidad y no viajan.',
+          'Resumen de la generación que originó el plan (RF-41), o `null`. El contexto enviado, la ' +
+          'respuesta cruda y la recuperación del corpus quedan en la trazabilidad y no viajan.',
         properties: {
           provider: { type: 'string', example: 'fake' },
           model: { type: 'string', example: 'fake-deterministic' },
@@ -650,6 +673,15 @@ const schemas = {
             type: 'string',
             enum: ['no_findings', 'warnings', 'blocking'],
             description: 'Resultado de validar la propuesta tal como llegó, antes de cualquier edición.',
+          },
+          retrievalStatus: {
+            type: 'string',
+            nullable: true,
+            enum: ['ok', 'empty', 'disabled', 'unavailable'],
+            description:
+              'Cómo terminó la recuperación del corpus (DA-55): `unavailable` si falló y la propuesta se ' +
+              'generó sin bibliografía, `empty` si no hubo fragmentos que aplicaran. `null` en un plan ' +
+              'generado antes de T50.',
           },
           generatedAt: { type: 'string', format: 'date-time' },
         },
