@@ -3,7 +3,7 @@ const { createPlanRepository } = require('./plan.repository');
 // Igual que patient.repository.test: verifica que la consulta real a Prisma lleve
 // nutritionistId en el where. Si alguna lo perdiera, el aislamiento (RNF-05)
 // dependería solo de lo que haga el servicio.
-function createFakePrisma({ updateCount = 1, planFound = true } = {}) {
+function createFakePrisma({ updateCount = 1, planFound = true, maxVersion = 2 } = {}) {
   const prisma = {
     $queryRaw: vi.fn(async () => (planFound ? [{ id: 'plan-1' }] : [])),
     plan: {
@@ -11,6 +11,7 @@ function createFakePrisma({ updateCount = 1, planFound = true } = {}) {
       findFirst: vi.fn(async () => (planFound ? { id: 'plan-1', nutritionistId: 'nutri-1' } : null)),
       create: vi.fn(async () => ({ id: 'plan-1' })),
       updateMany: vi.fn(async () => ({ count: updateCount })),
+      aggregate: vi.fn(async () => ({ _max: { version: maxVersion } })),
     },
     planMeal: {
       deleteMany: vi.fn(async () => ({ count: 1 })),
@@ -75,7 +76,18 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
 
     const [query] = prisma.plan.findMany.mock.calls[0];
     expect(query.where).toEqual({ patientId: 'p-1', nutritionistId: 'nutri-1' });
-    expect(Object.keys(query.select)).toEqual(['id', 'patientId', 'status', 'createdAt', 'updatedAt']);
+    expect(Object.keys(query.select)).toEqual([
+      'id',
+      'patientId',
+      'status',
+      'version',
+      'approvedAt',
+      'previousPlan',
+      'createdAt',
+      'updatedAt',
+    ]);
+    expect(query.select.previousPlan).toEqual({ select: { id: true, version: true } });
+    expect(query.orderBy).toEqual({ version: 'desc' });
   });
 
   it('findByIdForPatient filtra por id, paciente y nutritionistId a la vez', async () => {
@@ -129,7 +141,15 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     const { data } = prisma.plan.create.mock.calls[0][0];
-    expect(data).toMatchObject({ introduction: 'Hola', patientId: 'p-1', nutritionistId: 'nutri-1' });
+    expect(data).toMatchObject({ introduction: 'Hola', patientId: 'p-1', nutritionistId: 'nutri-1', version: 3 });
+    // La versión se calcula con el paciente bloqueado, en la misma transacción.
+    const [parts, ...values] = prisma.$queryRaw.mock.calls[0];
+    expect(values).toEqual(['p-1', 'nutri-1']);
+    expect(parts.join('?')).toContain('FOR UPDATE');
+    expect(prisma.plan.aggregate).toHaveBeenCalledWith({
+      where: { patientId: 'p-1', nutritionistId: 'nutri-1' },
+      _max: { version: true },
+    });
     expect(data.meals.create[0]).toMatchObject({ id: 'm-1', mealType: 'lunch' });
     expect(data.meals.create[0].options.create[0]).toMatchObject({ id: 'o-1', order: 1, items: { create: MEALS[0].options[0].items } });
     expect(prisma.finding.createMany).toHaveBeenCalledWith({ data: [{ ...FINDINGS[0], planId: 'plan-1' }] });
@@ -143,6 +163,88 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     expect(prisma.plan.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'plan-1', patientId: 'p-1', nutritionistId: 'nutri-1' } }),
     );
+  });
+
+  it('el primer plan de un paciente es la versión 1', async () => {
+    const prisma = createFakePrisma({ maxVersion: null });
+    const repository = createPlanRepository({ prisma });
+
+    await repository.createGenerated('nutri-1', { patientId: 'p-1', fields: {}, meals: [], findings: [], generation: GENERATION });
+
+    expect(prisma.plan.create.mock.calls[0][0].data.version).toBe(1);
+  });
+
+  it('createCopy crea el borrador vinculado con la versión siguiente, sin traza ni citas', async () => {
+    const prisma = createFakePrisma();
+    const repository = createPlanRepository({ prisma });
+
+    await repository.createCopy('nutri-1', {
+      patientId: 'p-1',
+      previousPlanId: 'plan-0',
+      fields: { introduction: 'Copia' },
+      meals: MEALS,
+      findings: FINDINGS,
+    });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const { data } = prisma.plan.create.mock.calls[0][0];
+    expect(data).toMatchObject({
+      introduction: 'Copia',
+      patientId: 'p-1',
+      nutritionistId: 'nutri-1',
+      previousPlanId: 'plan-0',
+      version: 3,
+    });
+    expect(data).not.toHaveProperty('status');
+    expect(data.meals.create[0]).toMatchObject({ id: 'm-1', mealType: 'lunch' });
+    expect(prisma.finding.createMany).toHaveBeenCalledWith({ data: [{ ...FINDINGS[0], planId: 'plan-1' }] });
+    expect(prisma.aiGeneration.create).not.toHaveBeenCalled();
+    expect(prisma.planCitation.createMany).not.toHaveBeenCalled();
+  });
+
+  it('approve filtra por plan, paciente, nutricionista, estado y fecha leída, y reemplaza los hallazgos', async () => {
+    const prisma = createFakePrisma();
+    const repository = createPlanRepository({ prisma });
+    const expectedUpdatedAt = new Date('2026-12-01T10:00:00.000Z');
+
+    await repository.approve('plan-1', 'p-1', 'nutri-1', { findings: FINDINGS, expectedUpdatedAt, missingDataConfirmed: true });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const { where, data } = prisma.plan.updateMany.mock.calls[0][0];
+    expect(where).toEqual({ id: 'plan-1', patientId: 'p-1', nutritionistId: 'nutri-1', status: 'draft', updatedAt: expectedUpdatedAt });
+    expect(data).toMatchObject({ status: 'approved', approvedAt: expect.any(Date) });
+    expect(data.missingDataConfirmedAt).toBe(data.approvedAt);
+    expect(prisma.finding.deleteMany).toHaveBeenCalledWith({ where: { planId: 'plan-1' } });
+    expect(prisma.finding.createMany).toHaveBeenCalledWith({ data: [{ ...FINDINGS[0], planId: 'plan-1' }] });
+  });
+
+  it('approve sin confirmación de datos faltantes no registra esa fecha', async () => {
+    const prisma = createFakePrisma();
+    const repository = createPlanRepository({ prisma });
+
+    await repository.approve('plan-1', 'p-1', 'nutri-1', { findings: [], expectedUpdatedAt: new Date() });
+
+    expect(prisma.plan.updateMany.mock.calls[0][0].data.missingDataConfirmedAt).toBeNull();
+    expect(prisma.finding.createMany).not.toHaveBeenCalled();
+  });
+
+  it('approve no toca nada si el plan es ajeno, ya está aprobado o cambió (0 filas)', async () => {
+    const prisma = createFakePrisma({ updateCount: 0 });
+    const repository = createPlanRepository({ prisma });
+
+    const result = await repository.approve('plan-1', 'p-1', 'nutri-1', { findings: FINDINGS, expectedUpdatedAt: new Date() });
+
+    expect(result).toBeNull();
+    expect(prisma.finding.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.finding.createMany).not.toHaveBeenCalled();
+  });
+
+  it('approve sin la fecha leída no llega a Prisma: no detectaría una edición simultánea', () => {
+    const prisma = createFakePrisma();
+    const repository = createPlanRepository({ prisma });
+
+    expect(() => repository.approve('plan-1', 'p-1', 'nutri-1', { findings: [] })).toThrow();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('createGenerated usa el nutritionistId del servicio aunque los campos traigan otro', async () => {
@@ -271,6 +373,8 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
       expect(() => repository.recordFailedGeneration('p-1', nutritionistId, GENERATION)).toThrow();
       expect(() => repository.replaceDraft('plan-1', 'p-1', nutritionistId, content)).toThrow();
       expect(() => repository.replaceFindings('plan-1', nutritionistId, [])).toThrow();
+      expect(() => repository.createCopy(nutritionistId, { ...content, previousPlanId: 'plan-0' })).toThrow();
+      expect(() => repository.approve('plan-1', 'p-1', nutritionistId, { findings: [], expectedUpdatedAt: new Date() })).toThrow();
 
       expect(prisma.plan.findMany).not.toHaveBeenCalled();
       expect(prisma.plan.findFirst).not.toHaveBeenCalled();

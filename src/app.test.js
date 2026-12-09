@@ -13,6 +13,7 @@ const recommendationService = require('./services/recommendation.service');
 const nutritionistAccountService = require('./services/nutritionistAccount.service');
 const foodAdminService = require('./services/foodAdmin.service');
 const planGenerationService = require('./services/planGeneration.service');
+const planService = require('./services/plan.service');
 const config = require('./config/env');
 const nutritionistRepository = require('./repositories/nutritionist.repository');
 const openapiSpec = require('./docs/openapi');
@@ -1422,5 +1423,38 @@ describe('POST /patients/:id/plans/generate — límite de generaciones por nutr
 
     expect((await generate('nutri-limite-b')).status).toBe(201);
     expect(generateSpy).toHaveBeenLastCalledWith(PATIENT_ID, 'nutri-limite-b', expect.anything());
+  });
+});
+
+describe('POST /patients/:id/plans/:planId/approve y /copy — validación de la entrada (T63)', () => {
+  const PLAN_PATH = '/patients/77777777-7777-4777-8777-777777777777/plans/88888888-8888-4888-8888-888888888888';
+
+  it.each([
+    ['una confirmación que no es booleana', { confirmMissingClinicalData: 'sí' }, 'confirmMissingClinicalData'],
+    ['un campo desconocido', { approvedAt: '2026-01-01' }, null],
+  ])('aprobar con %s responde 400 sin llegar al servicio', async (_, body, field) => {
+    const approveSpy = vi.spyOn(planService, 'approve');
+
+    const response = await request(`${PLAN_PATH}/approve`, { method: 'POST', body, token: validToken() });
+
+    expectUniformError(response, 400, 'VALIDATION_ERROR');
+    if (field) expect(response.json.error.details.fields).toHaveProperty(field);
+    expect(approveSpy).not.toHaveBeenCalled();
+  });
+
+  it('copiar con body responde 400 sin llegar al servicio', async () => {
+    const copySpy = vi.spyOn(planService, 'copy');
+
+    const response = await request(`${PLAN_PATH}/copy`, { method: 'POST', body: { status: 'approved' }, token: validToken() });
+
+    expectUniformError(response, 400, 'VALIDATION_ERROR');
+    expect(copySpy).not.toHaveBeenCalled();
+  });
+
+  it('un planId que no es UUID responde 404 en las dos rutas', async () => {
+    const path = '/patients/77777777-7777-4777-8777-777777777777/plans/no-es-uuid';
+
+    expectUniformError(await request(`${path}/approve`, { method: 'POST', body: {}, token: validToken() }), 404, 'NOT_FOUND');
+    expectUniformError(await request(`${path}/copy`, { method: 'POST', token: validToken() }), 404, 'NOT_FOUND');
   });
 });

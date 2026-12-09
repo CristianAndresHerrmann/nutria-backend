@@ -5,7 +5,13 @@ const { createGenerationRateLimiter } = require('../middlewares/rateLimit');
 const validate = require('../middlewares/validate');
 const { emptyQuerySchema } = require('../schemas/common.schema');
 const { patientIdParamsSchema } = require('../schemas/patient.schema');
-const { generatePlanSchema, updatePlanSchema, planParamsSchema } = require('../schemas/plan.schema');
+const {
+  generatePlanSchema,
+  updatePlanSchema,
+  approvePlanSchema,
+  copyPlanSchema,
+  planParamsSchema,
+} = require('../schemas/plan.schema');
 const { PATIENT_NOT_FOUND_MESSAGE } = require('../services/patient.service');
 const { PLAN_NOT_FOUND_MESSAGE } = require('../services/planValidation.service');
 const config = require('../config/env');
@@ -91,9 +97,10 @@ router.post(
  *     tags: [Planes]
  *     summary: Lista los planes de un paciente
  *     description: >
- *       Resumen de los planes del paciente, del más recientemente modificado al más antiguo. El
- *       paciente se busca filtrando por el nutricionista del token: uno de otro nutricionista
- *       devuelve 404.
+ *       Resumen de los planes del paciente, de la versión más nueva a la más antigua, con su
+ *       estado, su fecha de aprobación y la versión de la que se copió. `current` marca el plan
+ *       vigente: el último aprobado. El paciente se busca filtrando por el nutricionista del token:
+ *       uno de otro nutricionista devuelve 404.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -124,11 +131,12 @@ router.get(
  * /patients/{id}/plans/{planId}:
  *   get:
  *     tags: [Planes]
- *     summary: Obtiene un plan del paciente, revalidado
+ *     summary: Obtiene un plan del paciente, revalidado si es un borrador
  *     description: >
  *       Antes de responder, el borrador se revalida con el motor de reglas, así los hallazgos
  *       reflejan las condiciones actuales del paciente (RF-46). Si no cambiaron, no se reescriben y
- *       conservan sus ids. Un plan de otro nutricionista o de otro paciente responde 404, igual que
+ *       conservan sus ids. Un plan aprobado no se revalida: trae los hallazgos del momento de la
+ *       aprobación (RF-42). Un plan de otro nutricionista o de otro paciente responde 404, igual que
  *       uno inexistente.
  *     security:
  *       - bearerAuth: []
@@ -169,7 +177,8 @@ router.get(
  *       ids de comidas, opciones, ítems y hallazgos se regeneran en cada guardado: el cliente usa
  *       los de la respuesta. `citationIds` lista las citas vigentes que se conservan (T50): una
  *       que no está se quita y queda en la trazabilidad; editar los textos no toca las citas. Una
- *       cita que no es vigente en este plan se informa en `details.fields.citationIds`.
+ *       cita que no es vigente en este plan se informa en `details.fields.citationIds`. Un plan
+ *       aprobado no se edita (RF-42): responde 409 `PLAN_APPROVED` sin cambiar nada.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -190,6 +199,7 @@ router.get(
  *       '401': { $ref: '#/components/responses/UnauthorizedError' }
  *       '403': { $ref: '#/components/responses/ForbiddenRole' }
  *       '404': { $ref: '#/components/responses/PlanNotFound' }
+ *       '409': { $ref: '#/components/responses/PlanApproved' }
  *       '500': { $ref: '#/components/responses/InternalError' }
  */
 router.put(
@@ -197,6 +207,90 @@ router.put(
   requireNutritionist,
   validate({ params: planParamsSchema, query: emptyQuerySchema, body: updatePlanSchema }, byPlan),
   planController.updatePlan,
+);
+
+/**
+ * @openapi
+ * /patients/{id}/plans/{planId}/approve:
+ *   post:
+ *     tags: [Planes]
+ *     summary: Aprueba el borrador del plan
+ *     description: >
+ *       Antes de aprobar, el servidor revalida el plan con las condiciones vigentes del paciente
+ *       (RF-46). Con al menos un hallazgo bloqueante responde 409 `PLAN_HAS_BLOCKING_FINDINGS` y
+ *       guarda los hallazgos recién calculados en el borrador; las advertencias (regla moderada,
+ *       composición, receta fuera de su comida) no impiden aprobar (RF-44). Si el paciente no tiene
+ *       patologías, alergias, intolerancias ni medicación registradas, exige
+ *       `confirmMissingClinicalData: true` y registra la fecha de la confirmación (RF-45); sin ella,
+ *       400 en ese campo. Registra la fecha de aprobación (RF-53). El plan aprobado queda inmutable
+ *       (RF-42), con los hallazgos del momento de la aprobación. Un plan ya aprobado, o editado
+ *       mientras se aprobaba, responde 409.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/PatientId'
+ *       - $ref: '#/components/parameters/PlanId'
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema: { $ref: '#/components/schemas/ApprovePlanInput' }
+ *     responses:
+ *       '200':
+ *         description: Plan aprobado, con sus hallazgos (solo advertencias, si las hay)
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Plan' }
+ *       '400': { $ref: '#/components/responses/ValidationError' }
+ *       '401': { $ref: '#/components/responses/UnauthorizedError' }
+ *       '403': { $ref: '#/components/responses/ForbiddenRole' }
+ *       '404': { $ref: '#/components/responses/PlanNotFound' }
+ *       '409': { $ref: '#/components/responses/PlanApprovalConflict' }
+ *       '500': { $ref: '#/components/responses/InternalError' }
+ */
+router.post(
+  '/patients/:id/plans/:planId/approve',
+  requireNutritionist,
+  validate({ params: planParamsSchema, query: emptyQuerySchema, body: approvePlanSchema }, byPlan),
+  planController.approvePlan,
+);
+
+/**
+ * @openapi
+ * /patients/{id}/plans/{planId}/copy:
+ *   post:
+ *     tags: [Planes]
+ *     summary: Crea un plan nuevo a partir de uno aprobado
+ *     description: >
+ *       Crea un borrador con la versión siguiente del paciente, vinculado al plan aprobado de
+ *       origen (`previousPlanId`, RF-42), que no se modifica. Un borrador no se copia: se edita
+ *       directamente (409 `PLAN_NOT_APPROVED`). Copia los textos, las comidas, las opciones y los ítems, con las copias del
+ *       catálogo que ya tenían (DA-16), y revalida el plan nuevo con las condiciones actuales del
+ *       paciente (RF-46). No copia las citas ni la traza de la generación: quedan en el plan de
+ *       origen. Sin body.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/PatientId'
+ *       - $ref: '#/components/parameters/PlanId'
+ *     responses:
+ *       '201':
+ *         description: Borrador creado, con sus hallazgos recalculados
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Plan' }
+ *       '400': { $ref: '#/components/responses/ValidationError' }
+ *       '401': { $ref: '#/components/responses/UnauthorizedError' }
+ *       '403': { $ref: '#/components/responses/ForbiddenRole' }
+ *       '404': { $ref: '#/components/responses/PlanNotFound' }
+ *       '409': { $ref: '#/components/responses/PlanNotApproved' }
+ *       '500': { $ref: '#/components/responses/InternalError' }
+ */
+router.post(
+  '/patients/:id/plans/:planId/copy',
+  requireNutritionist,
+  validate({ params: planParamsSchema, query: emptyQuerySchema, body: copyPlanSchema }, byPlan),
+  planController.copyPlan,
 );
 
 module.exports = router;

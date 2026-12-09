@@ -44,4 +44,24 @@ async function updatePlan(req, res, next) {
   }
 }
 
-module.exports = { generatePlan, listPlans, getPlan, updatePlan };
+async function approvePlan(req, res, next) {
+  try {
+    const { id, planId } = req.validated.params;
+    const plan = await planService.approve(id, planId, req.nutricionistaId, req.validated.body);
+    res.status(200).json(serializePlan(plan));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function copyPlan(req, res, next) {
+  try {
+    const { id, planId } = req.validated.params;
+    const plan = await planService.copy(id, planId, req.nutricionistaId);
+    res.status(201).json(serializePlan(plan));
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { generatePlan, listPlans, getPlan, updatePlan, approvePlan, copyPlan };

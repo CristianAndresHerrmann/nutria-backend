@@ -10,8 +10,9 @@ const prisma = require('../lib/prisma');
 // contexto enviado, la respuesta cruda y la recuperación son trazabilidad
 // (RF-41), no parte del plan; del retrieval viaja solo el estado. Las citas,
 // solo las vigentes y en el orden de la respuesta: las quitadas quedan en la
-// base como traza (T50).
+// base como traza (T50). Del plan de origen, solo su versión (T63).
 const PLAN_INCLUDE = {
+  previousPlan: { select: { id: true, version: true } },
   meals: {
     orderBy: { mealType: 'asc' },
     include: {
@@ -46,8 +47,18 @@ const PLAN_INCLUDE = {
   },
 };
 
-// Lo que lista el historial de planes de un paciente.
-const PLAN_SUMMARY_SELECT = { id: true, patientId: true, status: true, createdAt: true, updatedAt: true };
+// Lo que lista el historial de planes de un paciente, con su versión, su
+// aprobación y la versión de la que se copió (T63).
+const PLAN_SUMMARY_SELECT = {
+  id: true,
+  patientId: true,
+  status: true,
+  version: true,
+  approvedAt: true,
+  previousPlan: { select: { id: true, version: true } },
+  createdAt: true,
+  updatedAt: true,
+};
 
 // Como en patient.repository: Prisma ignora un filtro undefined, y un where
 // { id, nutritionistId: undefined } buscaría planes de cualquier nutricionista.
@@ -68,6 +79,29 @@ function assertCitationIds(citationIds) {
 
 // Una comida con sus opciones e ítems, con los ids que ya trae (los genera el
 // servicio para validar el plan en memoria antes de guardarlo).
+// La versión del plan que se va a crear: la siguiente del paciente (T63). La
+// fila del paciente se bloquea hasta el final de la transacción, así dos
+// generaciones simultáneas no toman el mismo número; la UNIQUE (patient_id,
+// version) queda como resguardo de la base. Un paciente ajeno no se bloquea
+// (no hay fila) y la FK compuesta rechaza después el alta.
+async function nextVersion(tx, patientId, nutritionistId) {
+  await tx.$queryRaw`
+    SELECT "id" FROM "patient"
+    WHERE "id" = ${patientId}::uuid AND "nutritionist_id" = ${nutritionistId}::uuid
+    FOR UPDATE
+  `;
+  const { _max } = await tx.plan.aggregate({ where: { patientId, nutritionistId }, _max: { version: true } });
+  return (_max.version ?? 0) + 1;
+}
+
+// Sin la fecha, Prisma ignoraría el filtro y la aprobación no detectaría una
+// edición simultánea.
+function assertExpectedUpdatedAt(expectedUpdatedAt) {
+  if (!(expectedUpdatedAt instanceof Date)) {
+    throw new Error('plan.repository: aprobación sin expectedUpdatedAt');
+  }
+}
+
 function mealCreateData({ id, mealType, instructions, options }) {
   return {
     id,
@@ -93,7 +127,7 @@ function createPlanRepository({ prisma: client }) {
     return client.plan.findMany({
       where: { patientId, nutritionistId },
       select: PLAN_SUMMARY_SELECT,
-      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+      orderBy: { version: 'desc' },
     });
   }
 
@@ -107,14 +141,15 @@ function createPlanRepository({ prisma: client }) {
 
   // Borrador generado por la IA (T37): el plan, su contenido, los hallazgos de
   // la validación inicial, la traza de la generación y las citas, colgadas de
-  // esa traza (T50). El estado (draft) lo pone la base. Si el paciente no es de
-  // este nutricionista, la FK compuesta (patient_id, nutritionist_id) rechaza el
-  // alta.
+  // esa traza (T50). El estado (draft) lo pone la base; la versión, la
+  // siguiente del paciente (T63). Si el paciente no es de este nutricionista, la
+  // FK compuesta (patient_id, nutritionist_id) rechaza el alta.
   function createGenerated(nutritionistId, { patientId, fields, meals, findings, citations = [], generation }) {
     assertNutritionistId(nutritionistId);
     return client.$transaction(async (tx) => {
+      const version = await nextVersion(tx, patientId, nutritionistId);
       const plan = await tx.plan.create({
-        data: { ...fields, patientId, nutritionistId, meals: { create: meals.map(mealCreateData) } },
+        data: { ...fields, patientId, nutritionistId, version, meals: { create: meals.map(mealCreateData) } },
         select: { id: true },
       });
       if (findings.length > 0) {
@@ -133,6 +168,65 @@ function createPlanRepository({ prisma: client }) {
     });
   }
 
+  // Plan nuevo a partir de uno aprobado (RF-42, T63; que el origen esté
+  // aprobado lo controla el servicio): un borrador con la versión siguiente
+  // del paciente, vinculado a su origen, con el contenido ya copiado
+  // y sus hallazgos. Sin traza de generación ni citas: esas quedan en el
+  // origen. La FK compuesta (previous_plan_id, patient_id, nutritionist_id)
+  // rechaza un origen de otro paciente o de otro nutricionista.
+  function createCopy(nutritionistId, { patientId, previousPlanId, fields, meals, findings }) {
+    assertNutritionistId(nutritionistId);
+    return client.$transaction(async (tx) => {
+      const version = await nextVersion(tx, patientId, nutritionistId);
+      const plan = await tx.plan.create({
+        data: {
+          ...fields,
+          patientId,
+          nutritionistId,
+          previousPlanId,
+          version,
+          meals: { create: meals.map(mealCreateData) },
+        },
+        select: { id: true },
+      });
+      if (findings.length > 0) {
+        await tx.finding.createMany({ data: findings.map((finding) => ({ ...finding, planId: plan.id })) });
+      }
+      return findByIdForPatient(plan.id, patientId, nutritionistId, tx);
+    });
+  }
+
+  // Aprobación (RF-42, RF-48, RF-53): el borrador pasa a aprobado con la fecha
+  // de aprobación y, si se confirmó la falta de datos clínicos (RF-45), la de la
+  // confirmación. Los hallazgos se reemplazan por los de la revalidación de la
+  // aprobación, y quedan como los del momento de aprobar. El where lleva el
+  // dueño, el estado y la fecha de modificación que leyó el servicio: un plan
+  // ajeno, ya aprobado o editado mientras tanto afecta 0 filas y no se toca
+  // nada. El registro de las modificaciones del profesional (RF-41, T72) se
+  // escribe en esta misma transacción.
+  function approve(id, patientId, nutritionistId, { findings, expectedUpdatedAt, missingDataConfirmed = false }) {
+    assertNutritionistId(nutritionistId);
+    assertExpectedUpdatedAt(expectedUpdatedAt);
+    return client.$transaction(async (tx) => {
+      const approvedAt = new Date();
+      const { count } = await tx.plan.updateMany({
+        where: { id, patientId, nutritionistId, status: PlanStatus.draft, updatedAt: expectedUpdatedAt },
+        data: {
+          status: PlanStatus.approved,
+          approvedAt,
+          missingDataConfirmedAt: missingDataConfirmed ? approvedAt : null,
+        },
+      });
+      if (count === 0) return null;
+
+      await tx.finding.deleteMany({ where: { planId: id } });
+      if (findings.length > 0) {
+        await tx.finding.createMany({ data: findings.map((finding) => ({ ...finding, planId: id })) });
+      }
+      return findByIdForPatient(id, patientId, nutritionistId, tx);
+    });
+  }
+
   // Traza de una generación fallida (DA-31): sin plan, colgada del paciente. La
   // misma FK compuesta impide registrarla sobre un paciente ajeno.
   function recordFailedGeneration(patientId, nutritionistId, generation) {
@@ -142,8 +236,8 @@ function createPlanRepository({ prisma: client }) {
 
   // Reemplazo completo del borrador: textos, comidas, opciones, ítems,
   // hallazgos y citas vigentes. updateMany lleva el aislamiento y el estado en
-  // el where: un plan ajeno, de otro paciente o ya no editable afecta 0 filas y
-  // no se toca nada. Los hallazgos y las comidas se borran antes de recrearlas
+  // el where: un plan ajeno, de otro paciente o aprobado (RF-42) afecta 0 filas
+  // y no se toca nada. Los hallazgos y las comidas se borran antes de recrearlas
   // (las opciones y los ítems caen en cascada). Las citas no se recrean: las
   // vigentes que no están en citationIds se marcan como quitadas, y la traza de
   // la generación no cambia (T50).
@@ -200,6 +294,8 @@ function createPlanRepository({ prisma: client }) {
     findAllForPatient,
     findByIdForPatient,
     createGenerated,
+    createCopy,
+    approve,
     recordFailedGeneration,
     replaceDraft,
     replaceFindings,

@@ -28,13 +28,20 @@ const STORED_PLAN = {
   id: 'plan-1',
   patientId: 'p-1',
   nutritionistId: 'nutri-1',
+  status: 'draft',
+  version: 1,
+  introduction: 'Introducción del plan',
+  clinicalRecommendations: 'Recomendación copiada del catálogo',
+  updatedAt: new Date('2026-12-01T10:00:00.000Z'),
   meals: [
     {
       mealType: 'lunch',
+      instructions: 'Almuerzo liviano',
       options: [
         {
           id: 'o-1',
           order: 1,
+          description: 'Opción de almuerzo',
           items: [
             { id: 'i-1', order: 1, type: 'food', foodId: 'pera', foodName: 'Pera', foodCategories: ['fiber'] },
             { id: 'i-2', order: 2, type: 'recipe', recipeId: 'vieja' },
@@ -50,13 +57,17 @@ const STORED_PLAN = {
 
 const lunch = (items) => [{ mealType: 'lunch', instructions: null, options: [{ description: null, items }] }];
 
-function setup({ conditions = [] } = {}) {
+// restrictionConditionCount y medication definen el aviso de RF-45: por
+// defecto el paciente tiene una alergia cargada.
+function setup({ conditions = [], stored = STORED_PLAN, restrictionConditionCount = 1, medication = null } = {}) {
   const owns = (id, patientId, nutritionistId) => id === 'plan-1' && patientId === 'p-1' && nutritionistId === 'nutri-1';
   const planRepository = {
-    findAllForPatient: vi.fn(async () => [{ id: 'plan-1', status: 'draft' }]),
-    findByIdForPatient: vi.fn(async (id, patientId, nutritionistId) => (owns(id, patientId, nutritionistId) ? STORED_PLAN : null)),
+    findAllForPatient: vi.fn(async () => [{ id: 'plan-1', status: 'draft', approvedAt: null }]),
+    findByIdForPatient: vi.fn(async (id, patientId, nutritionistId) => (owns(id, patientId, nutritionistId) ? stored : null)),
     replaceFindings: vi.fn(async (planId, nutritionistId, findings) => findings.map((finding) => ({ ...finding, planId }))),
     replaceDraft: vi.fn(async (id, patientId, nutritionistId, data) => (owns(id, patientId, nutritionistId) ? { id, ...data } : null)),
+    approve: vi.fn(async (id, patientId, nutritionistId, data) => ({ ...stored, status: 'approved', ...data })),
+    createCopy: vi.fn(async (nutritionistId, data) => ({ id: 'plan-2', status: 'draft', ...data })),
   };
   const validation = createPlanValidationService({
     planRepository,
@@ -67,7 +78,8 @@ function setup({ conditions = [] } = {}) {
     clinicalRuleRepository: { findActiveForPathologies: async () => [] },
   });
   const patientRepository = {
-    findByIdForNutritionist: async (id, nutritionistId) => (id === 'p-1' && nutritionistId === 'nutri-1' ? { id } : null),
+    findByIdForNutritionist: async (id, nutritionistId) => (id === 'p-1' && nutritionistId === 'nutri-1' ? { id, medication } : null),
+    countConditionsForNutritionist: vi.fn(async () => restrictionConditionCount),
   };
   const service = createPlanService({ planRepository, patientRepository, planValidationService: validation });
   return { service, planRepository };
@@ -77,8 +89,29 @@ describe('plan.service.list', () => {
   it('lista los planes del paciente del nutricionista', async () => {
     const { service, planRepository } = setup();
 
-    await expect(service.list('p-1', 'nutri-1')).resolves.toEqual([{ id: 'plan-1', status: 'draft' }]);
+    await expect(service.list('p-1', 'nutri-1')).resolves.toEqual([
+      { id: 'plan-1', status: 'draft', approvedAt: null, current: false },
+    ]);
     expect(planRepository.findAllForPatient).toHaveBeenCalledWith('p-1', 'nutri-1');
+  });
+
+  it('marca como vigente solo el último aprobado (DA-61)', async () => {
+    const { service, planRepository } = setup();
+    planRepository.findAllForPatient.mockResolvedValueOnce([
+      { id: 'v4', status: 'draft', approvedAt: null },
+      { id: 'v3', status: 'approved', approvedAt: new Date('2026-12-05T00:00:00.000Z') },
+      { id: 'v2', status: 'draft', approvedAt: null },
+      { id: 'v1', status: 'approved', approvedAt: new Date('2026-11-01T00:00:00.000Z') },
+    ]);
+
+    const plans = await service.list('p-1', 'nutri-1');
+
+    expect(plans.map(({ id, current }) => [id, current])).toEqual([
+      ['v4', false],
+      ['v3', true],
+      ['v2', false],
+      ['v1', false],
+    ]);
   });
 
   it('un paciente de otro nutricionista da 404', async () => {
@@ -113,6 +146,17 @@ describe('plan.service.get — el borrador se revalida al abrirlo (RF-46)', () =
       status: 404,
       message: PLAN_NOT_FOUND_MESSAGE,
     });
+    expect(planRepository.replaceFindings).not.toHaveBeenCalled();
+  });
+
+  it('un plan aprobado no se revalida: conserva los hallazgos de la aprobación (RF-42)', async () => {
+    const allergy = { id: 'c-1', type: 'allergy', foodId: 'pera', foodGroupId: null, food: { name: 'Pera' }, foodGroup: null };
+    const approved = { ...STORED_PLAN, status: 'approved', approvedAt: new Date(), findings: [] };
+    const { service, planRepository } = setup({ conditions: [allergy], stored: approved });
+
+    const plan = await service.get('p-1', 'plan-1', 'nutri-1');
+
+    expect(plan.findings).toEqual([]);
     expect(planRepository.replaceFindings).not.toHaveBeenCalled();
   });
 });
@@ -302,5 +346,165 @@ describe('plan.service.update — edición del borrador', () => {
       status: 404,
     });
     expect(planRepository.replaceDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('plan.service.update — un plan aprobado es inmutable (RF-42)', () => {
+  it('responde 409 PLAN_APPROVED sin escribir', async () => {
+    const { service, planRepository } = setup({ stored: { ...STORED_PLAN, status: 'approved', approvedAt: new Date() } });
+
+    await expect(service.update('p-1', 'plan-1', 'nutri-1', { citationIds: [], meals: [] })).rejects.toMatchObject({
+      status: 409,
+      code: 'PLAN_APPROVED',
+    });
+    expect(planRepository.replaceDraft).not.toHaveBeenCalled();
+  });
+
+  it('si el repositorio no escribe porque se aprobó mientras tanto, también responde 409', async () => {
+    const { service, planRepository } = setup();
+    planRepository.replaceDraft.mockResolvedValueOnce(null);
+    planRepository.findByIdForPatient
+      .mockResolvedValueOnce(STORED_PLAN)
+      .mockResolvedValueOnce({ ...STORED_PLAN, status: 'approved', approvedAt: new Date() });
+
+    await expect(service.update('p-1', 'plan-1', 'nutri-1', { citationIds: [], meals: [] })).rejects.toMatchObject({
+      status: 409,
+      code: 'PLAN_APPROVED',
+    });
+  });
+});
+
+describe('plan.service.approve (RF-44 a RF-46, RF-53)', () => {
+  const PERA_ALLERGY = { id: 'c-1', type: 'allergy', foodId: 'pera', foodGroupId: null, food: { name: 'Pera' }, foodGroup: null };
+
+  it('con solo advertencias aprueba, con los hallazgos recalculados y la fecha leída', async () => {
+    const { service, planRepository } = setup();
+
+    await service.approve('p-1', 'plan-1', 'nutri-1', {});
+
+    expect(planRepository.approve).toHaveBeenCalledTimes(1);
+    const [id, patientId, nutritionistId, data] = planRepository.approve.mock.calls[0];
+    expect([id, patientId, nutritionistId]).toEqual(['plan-1', 'p-1', 'nutri-1']);
+    expect(data.findings.map(({ severity }) => severity)).toEqual(['warning']);
+    expect(data.expectedUpdatedAt).toBe(STORED_PLAN.updatedAt);
+    expect(data.missingDataConfirmed).toBe(false);
+  });
+
+  it('con un bloqueo responde 409, guarda los hallazgos recién calculados y no aprueba', async () => {
+    const { service, planRepository } = setup({ conditions: [PERA_ALLERGY] });
+
+    const error = await service.approve('p-1', 'plan-1', 'nutri-1', {}).catch((caught) => caught);
+
+    expect(error).toMatchObject({ status: 409, code: 'PLAN_HAS_BLOCKING_FINDINGS', details: { blockingCount: 1 } });
+    expect(planRepository.replaceFindings).toHaveBeenCalledTimes(1);
+    expect(planRepository.replaceFindings.mock.calls[0][2].map(({ type }) => type)).toContain('direct_condition');
+    expect(planRepository.approve).not.toHaveBeenCalled();
+  });
+
+  it('sin datos clínicos y sin confirmación responde 400 en el campo y no aprueba (RF-45)', async () => {
+    const { service, planRepository } = setup({ restrictionConditionCount: 0 });
+
+    const error = await service.approve('p-1', 'plan-1', 'nutri-1', {}).catch((caught) => caught);
+
+    expect(error).toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    expect(error.details.fields).toHaveProperty('confirmMissingClinicalData');
+    expect(planRepository.approve).not.toHaveBeenCalled();
+  });
+
+  it('sin datos clínicos y con confirmación aprueba y registra la confirmación', async () => {
+    const { service, planRepository } = setup({ restrictionConditionCount: 0 });
+
+    await service.approve('p-1', 'plan-1', 'nutri-1', { confirmMissingClinicalData: true });
+
+    expect(planRepository.approve.mock.calls[0][3].missingDataConfirmed).toBe(true);
+  });
+
+  it('con medicación cargada no hace falta confirmar, aunque no tenga condiciones', async () => {
+    const { service, planRepository } = setup({ restrictionConditionCount: 0, medication: 'Metformina' });
+
+    await service.approve('p-1', 'plan-1', 'nutri-1', {});
+
+    expect(planRepository.approve.mock.calls[0][3].missingDataConfirmed).toBe(false);
+  });
+
+  it('un plan ya aprobado responde 409 PLAN_APPROVED', async () => {
+    const { service, planRepository } = setup({ stored: { ...STORED_PLAN, status: 'approved', approvedAt: new Date() } });
+
+    await expect(service.approve('p-1', 'plan-1', 'nutri-1', {})).rejects.toMatchObject({ status: 409, code: 'PLAN_APPROVED' });
+    expect(planRepository.approve).not.toHaveBeenCalled();
+  });
+
+  it('si el borrador se editó mientras se aprobaba responde 409 PLAN_CHANGED', async () => {
+    const { service, planRepository } = setup();
+    planRepository.approve.mockResolvedValueOnce(null);
+
+    await expect(service.approve('p-1', 'plan-1', 'nutri-1', {})).rejects.toMatchObject({ status: 409, code: 'PLAN_CHANGED' });
+  });
+
+  it.each([
+    ['de otro nutricionista', 'p-1', 'nutri-2'],
+    ['de otro paciente', 'p-2', 'nutri-1'],
+  ])('un plan %s da 404 sin escribir nada', async (_, patientId, nutritionistId) => {
+    const { service, planRepository } = setup();
+
+    await expect(service.approve(patientId, 'plan-1', nutritionistId, {})).rejects.toMatchObject({ status: 404 });
+    expect(planRepository.approve).not.toHaveBeenCalled();
+    expect(planRepository.replaceFindings).not.toHaveBeenCalled();
+  });
+});
+
+describe('plan.service.copy — plan nuevo a partir de uno aprobado (RF-42)', () => {
+  const APPROVED_PLAN = { ...STORED_PLAN, status: 'approved', approvedAt: new Date() };
+
+  it('copia el aprobado: vínculo, textos, comidas e ítems con ids nuevos y las copias de DA-16', async () => {
+    const { service, planRepository } = setup({ stored: APPROVED_PLAN });
+
+    await service.copy('p-1', 'plan-1', 'nutri-1');
+
+    expect(planRepository.createCopy).toHaveBeenCalledTimes(1);
+    const [nutritionistId, data] = planRepository.createCopy.mock.calls[0];
+    expect(nutritionistId).toBe('nutri-1');
+    expect(data).toMatchObject({ patientId: 'p-1', previousPlanId: 'plan-1' });
+    expect(data.fields).toMatchObject({
+      introduction: 'Introducción del plan',
+      clinicalRecommendations: 'Recomendación copiada del catálogo',
+    });
+    expect(data.fields).not.toHaveProperty('status');
+
+    const [meal] = data.meals;
+    expect(meal).toMatchObject({ mealType: 'lunch', instructions: 'Almuerzo liviano' });
+    expect(meal.options[0]).toMatchObject({ order: 1, description: 'Opción de almuerzo' });
+    expect(meal.options[0].id).not.toBe('o-1');
+    const items = meal.options[0].items;
+    expect(items.map(({ id }) => id)).not.toContain('i-1');
+    expect(items[0]).toMatchObject({ order: 1, type: 'food', foodId: 'pera', foodName: 'Pera', foodCategories: ['fiber'] });
+    expect(items[1]).toMatchObject({ order: 2, type: 'recipe', recipeId: 'vieja' });
+    expect(planRepository.replaceDraft).not.toHaveBeenCalled();
+    expect(planRepository.approve).not.toHaveBeenCalled();
+  });
+
+  it('recalcula los hallazgos con las condiciones actuales, sobre los ids nuevos', async () => {
+    const allergy = { id: 'c-1', type: 'allergy', foodId: 'pera', foodGroupId: null, food: { name: 'Pera' }, foodGroup: null };
+    const { service, planRepository } = setup({ stored: APPROVED_PLAN, conditions: [allergy] });
+
+    await service.copy('p-1', 'plan-1', 'nutri-1');
+
+    const [, data] = planRepository.createCopy.mock.calls[0];
+    const direct = data.findings.find(({ type }) => type === 'direct_condition');
+    expect(direct.optionItemId).toBe(data.meals[0].options[0].items[0].id);
+  });
+
+  it('un borrador no se copia: 409 PLAN_NOT_APPROVED sin crear nada', async () => {
+    const { service, planRepository } = setup();
+
+    await expect(service.copy('p-1', 'plan-1', 'nutri-1')).rejects.toMatchObject({ status: 409, code: 'PLAN_NOT_APPROVED' });
+    expect(planRepository.createCopy).not.toHaveBeenCalled();
+  });
+
+  it('un plan de otro nutricionista da 404 sin crear nada', async () => {
+    const { service, planRepository } = setup({ stored: APPROVED_PLAN });
+
+    await expect(service.copy('p-1', 'plan-1', 'nutri-2')).rejects.toMatchObject({ status: 404 });
+    expect(planRepository.createCopy).not.toHaveBeenCalled();
   });
 });

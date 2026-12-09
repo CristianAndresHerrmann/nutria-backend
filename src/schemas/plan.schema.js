@@ -111,7 +111,25 @@ const updatePlanSchema = z.strictObject({
     .refine(hasNoRepeats, 'Hay citas repetidas'),
 });
 
+// POST /patients/:id/plans/:planId/approve (T63). La confirmación de RF-45 se
+// exige solo si el paciente no tiene datos clínicos cargados: lo decide el
+// servicio, que responde 400 en este campo si falta.
+const approvePlanSchema = z.strictObject({
+  confirmMissingClinicalData: z.boolean().optional(),
+});
+
+// POST /patients/:id/plans/:planId/copy (T63): sin body.
+const copyPlanSchema = z.strictObject({});
+
 // /patients/:id/plans/:planId. z.guid() por lo mismo que patientIdParamsSchema.
 const planParamsSchema = z.strictObject({ id: z.guid(), planId: z.guid() });
 
-module.exports = { optionItemSchema, generatePlanSchema, updatePlanSchema, planParamsSchema, PLAN_TEXT_MAX_LENGTH };
+module.exports = {
+  optionItemSchema,
+  generatePlanSchema,
+  updatePlanSchema,
+  approvePlanSchema,
+  copyPlanSchema,
+  planParamsSchema,
+  PLAN_TEXT_MAX_LENGTH,
+};

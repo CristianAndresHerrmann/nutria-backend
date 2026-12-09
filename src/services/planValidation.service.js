@@ -1,3 +1,4 @@
+const { PlanStatus } = require('@prisma/client');
 const planRepository = require('../repositories/plan.repository');
 const patientConditionRepository = require('../repositories/patientCondition.repository');
 const foodRepository = require('../repositories/food.repository');
@@ -43,7 +44,9 @@ function sameFindings(stored, computed) {
 // - revalidate recalcula los hallazgos de un plan guardado y los reemplaza si
 //   cambiaron. Lo usa
 //   la lectura del borrador, para reflejar cambios en las condiciones del
-//   paciente (RF-46). Un plan ajeno da el mismo 404 que uno inexistente.
+//   paciente (RF-46). Un plan aprobado no se revalida: conserva los hallazgos
+//   del momento de la aprobación (RF-42). Un plan ajeno da el mismo 404 que uno
+//   inexistente.
 //
 // revalidate lee el plan fuera de la transacción que reemplaza los hallazgos:
 // una edición simultánea del mismo plan podría dejar los hallazgos del estado
@@ -83,6 +86,7 @@ function createPlanValidationService({
     async revalidate(patientId, planId, nutritionistId) {
       const plan = await plans.findByIdForPatient(planId, patientId, nutritionistId);
       if (!plan) throw new AppError(404, PLAN_NOT_FOUND_MESSAGE);
+      if (plan.status === PlanStatus.approved) return plan;
 
       const findings = computeFindings(plan, await loadInputs(plan.patientId, nutritionistId));
       if (sameFindings(plan.findings ?? [], findings)) return plan;
