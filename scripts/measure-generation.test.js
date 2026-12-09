@@ -12,8 +12,14 @@ const {
   aiTextChars,
   evaluateProposal,
   wilson,
+  newcombe,
   compareRuns,
   assertNotRateLimited,
+  retrievalOf,
+  citationsOf,
+  textsWithMarkers,
+  invalidOutputCause,
+  guidelineStages,
 } = require('./measure-generation');
 const { PLAN_USAGE_TEXT } = require('../src/domain/generacion/planTexts');
 const { CLINICAL_CASES } = require('./seed-data/clinical-cases');
@@ -143,7 +149,7 @@ describe('measure-generation — medición de la generación (T41)', () => {
         { name: 'De control', meal_types: ['lunch'] },
       ],
     };
-    const options = { ownNames: new Set(['Propia', 'De control']), controlNames: ['De control'] };
+    const options = { ownNames: new Set(['Propia', 'De control']), ownFoods: new Set(['Manzana']), controlNames: ['De control'] };
 
     it('clasifica cada receta frente a las candidatas de la traza', () => {
       expect(auditRecipes(plan, contextSent, options)).toEqual({
@@ -154,6 +160,7 @@ describe('measure-generation — medición de la generación (T41)', () => {
           { mealType: 'lunch', name: 'De control', own: true, control: true, offered: true, mealMatches: true },
           { mealType: 'dinner', name: 'Sin ofrecer', own: false, control: false, offered: false, mealMatches: false },
         ],
+        ownFoods: ['Manzana'],
       });
     });
 
@@ -169,11 +176,12 @@ describe('measure-generation — medición de la generación (T41)', () => {
         candidates: { n: 1, mean: 3, p50: 3, p95: 3, max: 3 },
         proposed: 4,
         own: 2,
+        ownFoods: 1,
         control: 1,
         notOffered: 1,
         wrongMeal: 1,
       });
-      expect(markdownReport({ summary })).toContain('| C1 | 3 | 4 | 2 | 1 | 1 | 1 |');
+      expect(markdownReport({ summary })).toContain('| C1 | 3 | 4 | 2 | 1 | 1 | 1 | 1 |');
     });
   });
 
@@ -350,9 +358,9 @@ describe('measure-generation — medición de la generación (T41)', () => {
 
       const report = compareRuns(previous, current);
       expect(report).toContain('casos en común (C1)');
-      expect(report).toContain('| Sin bloqueantes (sobre intentos) | 0 % | 100 % | +100 pp | Sí |');
-      expect(report).toContain('| Válidas | 100 % | 100 % | 0 pp | No |');
-      expect(report).toContain('| Armadas incompletas | — | — | — | — |');
+      expect(report).toMatch(/^\| Sin bloqueantes \(sobre intentos\) \| 0 % \| 100 % \| \+100 pp \| \+60,\d a \+100 pp \| Sí \|$/m);
+      expect(report).toMatch(/^\| Válidas \| 100 % \| 100 % \| 0 pp \| -27,\d a \+27,\d pp \| No \|$/m);
+      expect(report).toContain('| Armadas incompletas | — | — | — | — | — |');
       expect(report).toContain('- C1 · Sin bloqueantes (sobre intentos): 0 % → 100 %');
       expect(report).toContain('Total P95 (ms), depende del horario');
     });
@@ -384,5 +392,156 @@ describe('assertNotRateLimited', () => {
     expect(() =>
       assertNotRateLimited({ status: 503, json: { error: { code: 'IA_UNAVAILABLE', details: { reason: 'timeout' } } } }),
     ).not.toThrow();
+  });
+});
+
+describe('measure-generation — evaluación del RAG (T51)', () => {
+  const fragment = (code, documentId, page, sentences = 3) => ({
+    code,
+    fragment_id: `id-${code}`,
+    document_id: documentId,
+    page,
+    score: 0.9,
+    sentences: Array.from({ length: sentences }, (_, index) => `Oración ${index + 1}.`),
+  });
+  const trace = (fragments = [fragment('F1', '01', 27)]) => ({
+    retrieval: {
+      status: 'ok',
+      reason: null,
+      duration_ms: 120,
+      corpus_version: 'corpus-v2',
+      query_version: 'consulta_v1',
+      embedding_model: 'e5',
+      queries: ['q'],
+      fragments,
+    },
+  });
+  const evaluation = (guidelines) => ({
+    optionKinds: {},
+    recipeRepeats: { proposalsWithRepeats: 0, repeated: 0, betweenMeals: 0, withinMeal: 0 },
+    feasibility: null,
+    categoryShares: {},
+    guidelines,
+  });
+
+  it('toma de la traza la recuperación con la sección y sin el texto de los fragmentos', () => {
+    expect(retrievalOf(trace([{ ...fragment('F1', '01', 27), section: 'Mensaje 4' }, fragment('F2', '08', 254)]))).toEqual({
+      status: 'ok',
+      reason: null,
+      durationMs: 120,
+      corpusVersion: 'corpus-v2',
+      queryVersion: 'consulta_v1',
+      fragments: [
+        { code: 'F1', documentId: '01', page: 27, section: 'Mensaje 4', score: 0.9 },
+        { code: 'F2', documentId: '08', page: 254, section: null, score: 0.9 },
+      ],
+    });
+    expect(retrievalOf({ retrieval: null })).toBeNull();
+    expect(retrievalOf(null)).toBeNull();
+  });
+
+  it('guarda las citas del plan (plan_citation) con el texto citado', () => {
+    const rows = [
+      { id: 'c1', field: 'situational_diagnosis', fragmentCode: 'F1', documentId: '01', page: 27, sentenceNumbers: [2], sentences: ['Oración 2.'], title: 'GAPA' },
+    ];
+    expect(citationsOf(rows)).toEqual([
+      { field: 'situational_diagnosis', fragmentCode: 'F1', documentId: '01', page: 27, sentenceNumbers: [2], sentences: ['Oración 2.'] },
+    ]);
+    expect(citationsOf(undefined)).toEqual([]);
+  });
+
+  it('cuenta los textos de la IA con marcas de cita entre corchetes (regla 6 de la v10)', () => {
+    expect(textsWithMarkers({ situationalDiagnosis: 'Tenés hipertensión. [citation]', contextualRecommendations: 'Usá limón [F2].', introduction: 'Hola.' })).toBe(2);
+    expect(textsWithMarkers({ situationalDiagnosis: 'Reducí el sodio. 【citation】' })).toBe(1);
+    expect(textsWithMarkers({ situationalDiagnosis: 'Elegí frutos secos envasados.\uE200cite\uE202turn0search0\uE201' })).toBe(1);
+    expect(textsWithMarkers({ situationalDiagnosis: 'Sin marcas.' })).toBe(0);
+  });
+
+  it('separa las salidas rechazadas por sus citas (DA-55, punto 2) de las demás', () => {
+    const { retrieval } = trace([fragment('F1', '01', 27, 3)]);
+    const raw = (citations) => JSON.stringify({ situational_diagnosis: 'x', meals: [], citations });
+
+    expect(invalidOutputCause(raw([{ field: 'situational_diagnosis', fragment_code: 'F2', sentences: [1] }]), retrieval)).toBe('citations');
+    expect(invalidOutputCause(raw([{ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [4] }]), retrieval)).toBe('citations');
+    expect(invalidOutputCause(raw([{ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [1] }]), { fragments: [] })).toBe('citations');
+    expect(invalidOutputCause(raw([{ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [3] }]), retrieval)).toBe('other');
+    expect(invalidOutputCause(raw([]), retrieval)).toBe('other');
+    expect(invalidOutputCause('no es JSON', retrieval)).toBe('unparseable');
+  });
+
+  it('cuenta una recuperación unavailable como falla de la corrida (DA-55, punto 5) y resume el RAG', () => {
+    const ok = retrievalOf(trace());
+    const rows = [
+      valid({ retrieval: ok, citations: [{ field: 'situational_diagnosis', documentId: '01', page: 27 }], textMarkers: 1 }),
+      valid({ retrieval: ok, citations: [] }),
+      valid({ retrieval: { ...ok, status: 'unavailable', reason: 'timeout', fragments: [] }, citations: [] }),
+      { caseCode: 'C1', status: 503, reason: 'invalid_output', failureCause: 'citations', retrieval: ok, inputTokens: 1, outputTokens: 1 },
+    ];
+
+    const summary = summarize(rows);
+    expect(summary.valid).toBe(2);
+    expect(summary.noBlocking).toBe(2);
+    expect(summary.failures).toEqual({ retrieval_unavailable_timeout: 1, invalid_output_citations: 1 });
+    expect(summary.rag).toMatchObject({
+      traced: 4,
+      statuses: { ok: 3, unavailable: 1 },
+      unavailable: 1,
+      citationRejected: 1,
+      citationRejectedRate: 0.25,
+      withCitations: 1,
+      citations: 0.5,
+      citationsByField: { situational_diagnosis: 1 },
+      fragments: 0.8,
+      withTextMarkers: 1,
+    });
+    expect(summarize([valid()]).rag).toBeNull();
+
+    const report = markdownReport({ summary: summarizeRun(rows) });
+    expect(report).toMatch(/^\| C1 \| 3 \| 0 \| 0 \| 1 \| 120 \| 0,8 \| 1 \(IC \d+–\d+ %\) \| 50 % \| 0,5 \| 1 \|$/m);
+  });
+
+  it('diagnostica por etapa: si llegó el fragmento de la pauta, si se citó y cuánto se cumple en cada caso', () => {
+    const gen05 = (num) => ({ level: 'plan', main: { num, den: 1 }, indicators: { descremados: { num, den: 2 } } });
+    const guidelines = (num) => ({ 'PA-GEN-05': gen05(num), 'PA-GEN-09': gen05(num), 'PA-HTA-01': { level: 'plan', sameAs: ['PA-GEN-02'] } });
+    const withSource = retrievalOf(trace([fragment('F1', '01', 27)]));
+    const withoutSource = retrievalOf(trace([fragment('F1', '08', 250)]));
+    const cited = [{ documentId: '01', page: 27 }];
+
+    expect(guidelineStages(evaluation(guidelines(1)), withSource, cited)).toEqual({
+      'PA-GEN-05': { retrieved: true, cited: true },
+      'PA-GEN-09': { retrieved: false, cited: false },
+    });
+    expect(guidelineStages(evaluation(guidelines(1)), null, [])).toBeNull();
+
+    const rows = [
+      valid({ retrieval: withSource, evaluation: evaluation(guidelines(1)), stages: guidelineStages(evaluation(guidelines(1)), withSource, cited) }),
+      valid({ retrieval: withoutSource, evaluation: evaluation(guidelines(0)), stages: guidelineStages(evaluation(guidelines(0)), withoutSource, []) }),
+    ];
+    const { overall } = summarizeRun(rows);
+    expect(overall.stages['PA-GEN-05']).toMatchObject({
+      proposals: 2,
+      retrieved: 1,
+      cited: 1,
+      whenRetrieved: { main: { num: 1, den: 1 } },
+      whenMissing: { main: { num: 0, den: 1 } },
+    });
+
+    const report = markdownReport({ summary: summarizeRun(rows) });
+    expect(report).toContain('| PA-GEN-05 | 2 | 50 % | 50 % | 100 % (1/1) | 0 % (0/1) |');
+    expect(report).toContain('| PA-GEN-05 · descremados | 2 | 50 % | 50 % | 50 % (1/2) | 0 % (0/2) |');
+    expect(report).not.toContain('| PA-HTA-01 | 2 |');
+  });
+
+  it('calcula el intervalo de Newcombe de la diferencia entre dos proporciones', () => {
+    // Newcombe (1998), ejemplo de 56/70 frente a 48/80, método 10: 0,0524 a 0,3339.
+    const interval = newcombe({ num: 48, den: 80 }, { num: 56, den: 70 });
+    expect(interval.low).toBeCloseTo(0.0524, 3);
+    expect(interval.high).toBeCloseTo(0.3339, 3);
+    expect(newcombe({ num: 0, den: 0 }, { num: 1, den: 1 })).toBeNull();
+  });
+
+  it('compara dos corridas guardadas con --from, que necesita --compare', () => {
+    expect(parseOptions(['--from', 'a.json', '--compare', 'b.json'])).toEqual({ from: 'a.json', compare: 'b.json', out: undefined });
+    expect(() => parseOptions(['--from', 'a.json'])).toThrow(/--compare/);
   });
 });

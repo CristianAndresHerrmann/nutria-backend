@@ -1,6 +1,7 @@
 const { categoriesOf } = require('../reglas/catalogIndex');
 const { MEAL_COMPOSITION } = require('../reglas/mealComposition');
 const { groupCategories } = require('../reglas/itemCategories');
+const { prioritizeRecipes } = require('./recipePriority');
 
 // Contexto mínimo y anonimizado que el backend envía a nutria-ia para generar el
 // plan (IA2, RNF-07; contrato de T33, DA-28). Función pura.
@@ -96,17 +97,42 @@ function conditionName(condition) {
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'es') || a.id.localeCompare(b.id);
 
+const codesInOrder = (prefix, entities) => entities.map((entity, index) => [`${prefix}${index + 1}`, entity]);
+
 function withCodes(prefix, entities) {
-  return [...entities].sort(byName).map((entity, index) => [`${prefix}${index + 1}`, entity]);
+  return codesInOrder(prefix, [...entities].sort(byName));
 }
 
 // patient: fila de Patient; conditions: las del paciente con el nombre de lo
 // que referencian (patientCondition.repository); catalog: lo que devuelve
-// allowedCatalog.
-function buildGenerationContext({ patient, conditions, catalog, mealTypes }) {
+// allowedCatalog. allGroups: la jerarquía completa de grupos, para reconocer los
+// componentes de las pautas (los grupos ofrecidos pueden no incluir los padres).
+// moderatedRules: las reglas de sus patologías que moderan (bajan la receta).
+// Los grupos y los alimentos van por nombre; las recetas, en el orden de lo que
+// necesita el paciente (recipePriority.js, T51, DA-60), con random para desempatar.
+function buildGenerationContext({
+  patient,
+  conditions,
+  catalog,
+  mealTypes,
+  allGroups = catalog.groups,
+  moderatedRules = [],
+  random,
+}) {
   const groups = withCodes('G', catalog.groups);
   const foods = withCodes('A', catalog.foods);
-  const recipes = withCodes('R', catalog.recipes);
+  const recipes = codesInOrder(
+    'R',
+    prioritizeRecipes(catalog.recipes, {
+      foods: catalog.foods,
+      groups: allGroups,
+      conditions,
+      moderatedRules,
+      goal: patient.goal,
+      goalCategory: patient.goalCategory,
+      random,
+    }),
+  );
   const groupCodeById = new Map(groups.map(([code, group]) => [group.id, code]));
   const foodCodeById = new Map(foods.map(([code, food]) => [food.id, code]));
   const patterns = namePatterns(patient);

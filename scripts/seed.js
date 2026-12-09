@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const { FOOD_GROUPS, FOODS, PATHOLOGIES, RECOMMENDATIONS, RECOMMENDATION_TEXT } = require('./seed-data/catalogs');
 const { COMMON_RECIPES } = require('./seed-data/recipes');
-const { PRIVATE_RECIPES, CONTROL_RECIPES } = require('./seed-data/private-recipes');
+const { PRIVATE_FOODS, PRIVATE_RECIPES, CONTROL_RECIPES } = require('./seed-data/private-recipes');
 const { CLINICAL_CASES } = require('./seed-data/clinical-cases');
 const { CLINICAL_RULES } = require('./seed-data/clinical-rules');
 // El mismo cliente que usa el servicio de recetas, para no abrir dos conexiones.
@@ -32,7 +32,7 @@ const SEED_PASSWORD =
 const SEED_DATA = [
   {
     nutritionist: { name: 'Camila Ríos', email: 'nutricionista@nutria.com' },
-    privateFoods: [{ name: 'Kéfir', group: 'Leches y yogures', categories: ['protein'] }],
+    privateFoods: PRIVATE_FOODS,
     privateRecommendations: [
       { pathology: 'Celiaquía', title: 'Ejemplo ficticio: recomendación propia de Camila', text: RECOMMENDATION_TEXT },
       {
@@ -303,7 +303,9 @@ async function setCategories(foodId, categories) {
   await prisma.foodCategory.createMany({ data: categories.map((category) => ({ foodId, category })) });
 }
 
+// Devuelve los ids por nombre: las recetas propias pueden usar estos alimentos.
 async function seedPrivateFoods(nutritionistId, foods, catalog) {
+  const foodIds = {};
   for (const { name, group, categories } of foods) {
     const foodGroupId = requireId(catalog.groupIds, group, 'grupo');
     const food = await prisma.food.upsert({
@@ -313,7 +315,9 @@ async function seedPrivateFoods(nutritionistId, foods, catalog) {
       create: { name, foodGroupId, nutritionistId, createdById: nutritionistId },
     });
     await setCategories(food.id, categories);
+    foodIds[name] = food.id;
   }
+  return foodIds;
 }
 
 // Se reemplazan todas las del nutricionista, como las recetas: no las referencia
@@ -546,8 +550,9 @@ async function main() {
     for (const patient of patients) {
       await seedPatient(nutritionist.id, patient, catalog);
     }
-    await seedRecipes(nutritionist.id, recipes, catalog);
-    await seedPrivateFoods(nutritionist.id, privateFoods, catalog);
+    // Los alimentos propios antes que las recetas, que pueden usarlos (T51).
+    const ownFoodIds = await seedPrivateFoods(nutritionist.id, privateFoods, catalog);
+    await seedRecipes(nutritionist.id, recipes, { ...catalog, foodIds: { ...catalog.foodIds, ...ownFoodIds } });
     await seedPrivateRecommendations(nutritionist.id, privateRecommendations, catalog);
 
     console.log(

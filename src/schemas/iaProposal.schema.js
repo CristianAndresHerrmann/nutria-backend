@@ -62,6 +62,8 @@ const retrievedFragmentSchema = z.object({
   organization: z.string().min(1),
   year: z.int(),
   page: z.int(),
+  // Sección de la guía de la que sale; desde plan_proposal_v12 va en el prompt (T51).
+  section: z.string().nullish(),
   url: z.string().min(1),
   score: z.number(),
   sentences: z.array(z.string()).min(1),

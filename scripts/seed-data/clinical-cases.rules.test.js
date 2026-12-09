@@ -7,7 +7,7 @@ const { FOOD_GROUPS, FOODS } = require('./catalogs');
 const { CLINICAL_CASES } = require('./clinical-cases');
 const { CLINICAL_RULES } = require('./clinical-rules');
 const { COMMON_RECIPES } = require('./recipes');
-const { PRIVATE_RECIPES, CONTROL_RECIPES } = require('./private-recipes');
+const { PRIVATE_FOODS, PRIVATE_RECIPES, CONTROL_RECIPES } = require('./private-recipes');
 
 // Criterio de cierre de T35: los casos clínicos de T41 producen los hallazgos que
 // espera la matriz de reglas (docs/reglas-clinicas.md, R-05). Corre el motor real
@@ -23,7 +23,16 @@ const CATALOG_FOODS = FOODS.map(({ name, group, categories }) => ({
   nutritionistId: null,
   categories: categories.map((category) => ({ category })),
 }));
-const foodByName = new Map(CATALOG_FOODS.map((food) => [food.name, food]));
+// Los alimentos propios de la cuenta 1 solo los usan sus recetas propias (T51).
+const OWN_FOODS = PRIVATE_FOODS.map(({ name, group, categories }) => ({
+  id: name,
+  name,
+  foodGroupId: group,
+  active: true,
+  nutritionistId: 'nutricionista@',
+  categories: categories.map((category) => ({ category })),
+}));
+const foodByName = new Map([...CATALOG_FOODS, ...OWN_FOODS].map((food) => [food.name, food]));
 
 const toRecipe = ({ name, ingredients, cookingMethod, mealTypes }) => ({
   id: name,

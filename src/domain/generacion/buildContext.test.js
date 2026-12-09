@@ -236,7 +236,18 @@ describe('buildGenerationContext — contexto anonimizado (RNF-07)', () => {
     });
   });
 
-  it('identifica el catálogo con códigos cortos por orden de nombre', () => {
+  it('ofrece las recetas en el orden de lo que necesita el paciente: una preferencia sube la receta (T51)', () => {
+    const prefersChicken = { id: 'cond-pref', type: 'preference', pathology: null, foodId: 'food-uuid-pollo', foodGroupId: null };
+    const codes = (conditions) =>
+      buildGenerationContext({ patient: PATIENT, conditions, catalog: CATALOG, mealTypes: MEAL_TYPES }).context.candidate_recipes.map(
+        ({ code, name }) => `${code} ${name}`,
+      );
+
+    expect(codes([])).toEqual(['R1 Ensalada', 'R2 Tarta de verduras']);
+    expect(codes([prefersChicken])).toEqual(['R1 Tarta de verduras', 'R2 Ensalada']);
+  });
+
+  it('identifica el catálogo con códigos cortos: grupos y alimentos por nombre', () => {
     const { context } = build();
 
     expect(context.catalog.food_groups).toEqual([
