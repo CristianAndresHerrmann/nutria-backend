@@ -7,8 +7,10 @@ const prisma = require('../lib/prisma');
 // copia alimentos y grupos), así que se lee la vigente. Los hallazgos viajan
 // con el plan porque el editor los marca sobre sus ítems y opciones; su orden lo
 // fija el serializer. De las generaciones, solo el resumen de la última: el
-// contexto enviado y la respuesta cruda son trazabilidad (RF-41), no parte del
-// plan.
+// contexto enviado, la respuesta cruda y la recuperación son trazabilidad
+// (RF-41), no parte del plan; del retrieval viaja solo el estado. Las citas,
+// solo las vigentes y en el orden de la respuesta: las quitadas quedan en la
+// base como traza (T50).
 const PLAN_INCLUDE = {
   meals: {
     orderBy: { mealType: 'asc' },
@@ -28,7 +30,19 @@ const PLAN_INCLUDE = {
   aiGenerations: {
     orderBy: { generatedAt: 'desc' },
     take: 1,
-    select: { provider: true, model: true, templateVersion: true, validationResult: true, generatedAt: true },
+    select: {
+      provider: true,
+      model: true,
+      templateVersion: true,
+      validationResult: true,
+      retrievalStatus: true,
+      generatedAt: true,
+    },
+  },
+  citations: {
+    where: { removedAt: null },
+    orderBy: { position: 'asc' },
+    select: { id: true, field: true, title: true, organization: true, year: true, page: true, sentences: true },
   },
 };
 
@@ -41,6 +55,14 @@ const PLAN_SUMMARY_SELECT = { id: true, patientId: true, status: true, createdAt
 function assertNutritionistId(nutritionistId) {
   if (typeof nutritionistId !== 'string' || nutritionistId.length === 0) {
     throw new Error('plan.repository: consulta sin nutritionistId');
+  }
+}
+
+// Lo mismo con las citas que se conservan: un notIn undefined no filtra, y el
+// reemplazo quitaría todas las citas del plan.
+function assertCitationIds(citationIds) {
+  if (!Array.isArray(citationIds)) {
+    throw new Error('plan.repository: reemplazo sin citationIds');
   }
 }
 
@@ -84,10 +106,11 @@ function createPlanRepository({ prisma: client }) {
   }
 
   // Borrador generado por la IA (T37): el plan, su contenido, los hallazgos de
-  // la validación inicial y la traza de la generación. El estado (draft) lo pone
-  // la base. Si el paciente no es de este nutricionista, la FK compuesta
-  // (patient_id, nutritionist_id) rechaza el alta.
-  function createGenerated(nutritionistId, { patientId, fields, meals, findings, generation }) {
+  // la validación inicial, la traza de la generación y las citas, colgadas de
+  // esa traza (T50). El estado (draft) lo pone la base. Si el paciente no es de
+  // este nutricionista, la FK compuesta (patient_id, nutritionist_id) rechaza el
+  // alta.
+  function createGenerated(nutritionistId, { patientId, fields, meals, findings, citations = [], generation }) {
     assertNutritionistId(nutritionistId);
     return client.$transaction(async (tx) => {
       const plan = await tx.plan.create({
@@ -97,7 +120,15 @@ function createPlanRepository({ prisma: client }) {
       if (findings.length > 0) {
         await tx.finding.createMany({ data: findings.map((finding) => ({ ...finding, planId: plan.id })) });
       }
-      await tx.aiGeneration.create({ data: { ...generation, planId: plan.id, patientId, nutritionistId } });
+      const trace = await tx.aiGeneration.create({
+        data: { ...generation, planId: plan.id, patientId, nutritionistId },
+        select: { id: true },
+      });
+      if (citations.length > 0) {
+        await tx.planCitation.createMany({
+          data: citations.map((citation) => ({ ...citation, planId: plan.id, aiGenerationId: trace.id })),
+        });
+      }
       return findByIdForPatient(plan.id, patientId, nutritionistId, tx);
     });
   }
@@ -109,13 +140,16 @@ function createPlanRepository({ prisma: client }) {
     return client.aiGeneration.create({ data: { ...generation, patientId, nutritionistId } });
   }
 
-  // Reemplazo completo del borrador: textos, comidas, opciones, ítems y
-  // hallazgos. updateMany lleva el aislamiento y el estado en el where: un plan
-  // ajeno, de otro paciente o ya no editable afecta 0 filas y no se toca nada.
-  // Los hallazgos y las comidas se borran antes de recrearlas (las opciones y
-  // los ítems caen en cascada).
-  function replaceDraft(id, patientId, nutritionistId, { fields, meals, findings }) {
+  // Reemplazo completo del borrador: textos, comidas, opciones, ítems,
+  // hallazgos y citas vigentes. updateMany lleva el aislamiento y el estado en
+  // el where: un plan ajeno, de otro paciente o ya no editable afecta 0 filas y
+  // no se toca nada. Los hallazgos y las comidas se borran antes de recrearlas
+  // (las opciones y los ítems caen en cascada). Las citas no se recrean: las
+  // vigentes que no están en citationIds se marcan como quitadas, y la traza de
+  // la generación no cambia (T50).
+  function replaceDraft(id, patientId, nutritionistId, { fields, meals, findings, citationIds }) {
     assertNutritionistId(nutritionistId);
+    assertCitationIds(citationIds);
     return client.$transaction(async (tx) => {
       const { count } = await tx.plan.updateMany({
         where: { id, patientId, nutritionistId, status: PlanStatus.draft },
@@ -123,6 +157,10 @@ function createPlanRepository({ prisma: client }) {
       });
       if (count === 0) return null;
 
+      await tx.planCitation.updateMany({
+        where: { planId: id, removedAt: null, id: { notIn: citationIds } },
+        data: { removedAt: new Date() },
+      });
       await tx.finding.deleteMany({ where: { planId: id } });
       await tx.planMeal.deleteMany({ where: { planId: id } });
       for (const meal of meals) {

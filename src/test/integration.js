@@ -48,6 +48,7 @@ function draftContent() {
       options: [{ id: optionId, order: 1, description: null, items: [{ id: itemId, order: 1, type: 'unrecognized', originalText: 'Texto ficticio' }] }],
     }],
     findings: [{ type: 'unrecognized_item', severity: 'warning', optionItemId: itemId, message: 'Ítem ficticio sin reconocer' }],
+    citationIds: [],
   };
 }
 

@@ -553,6 +553,7 @@ model Plan {
   findings      Finding[]
   aiGenerations AiGeneration[]
   recipes       Recipe[]
+  citations     PlanCitation[]
 
   @@index([patientId])
   @@index([nutritionistId])
@@ -754,6 +755,16 @@ enum AiValidationResult {
 // result = success; planId presente si y solo si result = success
 // (ai_generation_plan_chk). Que el plan sea de ese paciente lo controla el
 // servicio.
+//
+// T50 (DA-55): retrieval es lo que el servicio de IA recuperó del corpus y envió
+// en el prompt, tal como llegó (estado, motivo, versión del corpus, modelo de
+// embeddings, versión de la consulta, consultas, duración y fragmentos con sus
+// oraciones). Se guarda también en las fallidas que llegaron al proveedor,
+// incluidas las rechazadas por citas inválidas. retrievalStatus repite el estado
+// en una columna propia: el plan lo muestra sin leer el jsonb, y contar las
+// recuperaciones fallidas es un WHERE. Las dos son null en las generaciones
+// anteriores a T50 o de un servicio sin RAG; CHECK ai_generation_retrieval_chk en
+// la migración: las dos presentes o las dos ausentes.
 model AiGeneration {
   id               String              @id @default(uuid()) @db.Uuid
   planId           String?             @map("plan_id") @db.Uuid
@@ -775,10 +786,76 @@ model AiGeneration {
   reasoningTokens  Int?                @map("reasoning_tokens")
   result           AiGenerationResult
   validationResult AiValidationResult? @map("validation_result")
+  retrievalStatus  RetrievalStatus?    @map("retrieval_status")
+  retrieval        Json?
   generatedAt      DateTime            @default(now()) @map("generated_at")
+
+  citations PlanCitation[]
 
   @@index([planId])
   @@index([patientId])
   @@index([nutritionistId])
   @@map("ai_generation")
+}
+
+// Cómo terminó la recuperación del corpus en una generación (DA-55): ok con
+// fragmentos, empty sin fragmentos que aplicaran, disabled con el RAG apagado
+// (solo para medir) y unavailable cuando falló (la propuesta sale sin
+// bibliografía, punto 5).
+enum RetrievalStatus {
+  ok
+  empty
+  disabled
+  unavailable
+
+  @@map("retrieval_status")
+}
+
+// Los dos textos del plan que pueden tener afirmaciones clínicas, y por eso
+// citas (DA-55, opción B).
+enum PlanCitationField {
+  situational_diagnosis
+  contextual_recommendations
+
+  @@map("plan_citation_field")
+}
+
+// Cita de un texto del plan (T50, DA-55): el fragmento del corpus que respalda
+// el texto y las oraciones citadas. La obra, la página y el texto de las
+// oraciones son una copia del retrieval de la generación que la produjo (que se
+// guarda en ai_generation): el plan se muestra sin consultar la base del corpus.
+// La IA cita por número (sentenceNumbers, desde 1) y el backend arma sentences
+// con fragments[].sentences.
+//
+// Las citas no dependen del texto: se conservan aunque el profesional lo edite.
+// Quitar una cita la marca con removedAt en lugar de borrarla, así la traza
+// conserva lo que propuso la IA y lo que cambió el profesional (RF-41). Se
+// aísla por su plan, como los hallazgos. CHECK plan_citation_sentences_chk en la
+// migración: de una a cinco oraciones, un texto por número citado y position no
+// negativa.
+model PlanCitation {
+  id              String            @id @default(uuid()) @db.Uuid
+  planId          String            @map("plan_id") @db.Uuid
+  plan            Plan              @relation(fields: [planId], references: [id], onDelete: Cascade)
+  aiGenerationId  String            @map("ai_generation_id") @db.Uuid
+  aiGeneration    AiGeneration      @relation(fields: [aiGenerationId], references: [id], onDelete: Cascade)
+  field           PlanCitationField
+  // Orden de la cita en la respuesta de la IA.
+  position        Int
+  fragmentCode    String            @map("fragment_code")
+  fragmentId      String            @map("fragment_id")
+  documentId      String            @map("document_id")
+  title           String
+  organization    String
+  year            Int
+  page            Int
+  url             String
+  sentenceNumbers Int[]             @map("sentence_numbers")
+  sentences       String[]
+  removedAt       DateTime?         @map("removed_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  @@unique([planId, position])
+  @@index([aiGenerationId])
+  @@map("plan_citation")
 }

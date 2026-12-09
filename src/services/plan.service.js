@@ -14,6 +14,7 @@ const FOOD_INACTIVE_MESSAGE = 'el alimento está dado de baja';
 const GROUP_NOT_FOUND_MESSAGE = 'el grupo de alimentos no existe';
 const RECIPE_NOT_FOUND_MESSAGE = 'la receta no existe';
 const RECIPE_UNAVAILABLE_MESSAGE = 'la receta está dada de baja';
+const CITATION_NOT_FOUND_MESSAGE = 'Hay citas que no son de este plan o ya se quitaron';
 
 // Como los ingredientes de una receta: el error va en el campo de la lista
 // (meals), con la ubicación del ítem en el mensaje.
@@ -87,6 +88,19 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
     }));
   }
 
+  // Las citas solo se conservan o se quitan (T50): no se agregan ni se
+  // recuperan. Una cita de otro plan, ajena o ya quitada da 400 en el campo,
+  // con el mismo mensaje en los tres casos.
+  function assertOwnCitations(plan, citationIds) {
+    const current = new Set((plan.citations ?? []).map(({ id }) => id));
+    if (citationIds.some((id) => !current.has(id))) {
+      throw new AppError(400, CITATION_NOT_FOUND_MESSAGE, {
+        code: 'VALIDATION_ERROR',
+        details: { fields: { citationIds: CITATION_NOT_FOUND_MESSAGE } },
+      });
+    }
+  }
+
   async function findOwnPlan(patientId, planId, nutritionistId) {
     const plan = await plans.findByIdForPatient(planId, patientId, nutritionistId);
     if (!plan) throw new AppError(404, PLAN_NOT_FOUND_MESSAGE);
@@ -108,9 +122,10 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
     },
 
     // Reemplazo completo del borrador: guarda y revalida en la misma
-    // transacción.
-    async update(patientId, planId, nutritionistId, { meals, ...fields }) {
+    // transacción. Editar los textos no toca las citas.
+    async update(patientId, planId, nutritionistId, { meals, citationIds, ...fields }) {
       const plan = await findOwnPlan(patientId, planId, nutritionistId);
+      assertOwnCitations(plan, citationIds);
       const inputs = await validation.loadInputs(patientId, nutritionistId);
 
       const resolvedMeals = resolveMeals(meals, inputs, previousReferences(plan));
@@ -120,6 +135,7 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
         fields,
         meals: resolvedMeals,
         findings,
+        citationIds,
       });
       if (!saved) throw new AppError(404, PLAN_NOT_FOUND_MESSAGE);
       return saved;

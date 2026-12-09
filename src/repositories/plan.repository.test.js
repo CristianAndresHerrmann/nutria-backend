@@ -22,7 +22,11 @@ function createFakePrisma({ updateCount = 1, planFound = true } = {}) {
       createManyAndReturn: vi.fn(async ({ data }) => data),
     },
     aiGeneration: {
-      create: vi.fn(async ({ data }) => data),
+      create: vi.fn(async () => ({ id: 'gen-1' })),
+    },
+    planCitation: {
+      createMany: vi.fn(async ({ data }) => ({ count: data.length })),
+      updateMany: vi.fn(async () => ({ count: 1 })),
     },
   };
   prisma.$transaction = vi.fn(async (callback) => callback(prisma));
@@ -48,6 +52,8 @@ const MEALS = [
 const FINDINGS = [
   { type: 'composition', severity: 'warning', optionId: 'o-1', optionItemId: null, patientConditionId: null, message: 'X' },
 ];
+
+const CITATIONS = [{ field: 'situational_diagnosis', position: 0, fragmentCode: 'F1', sentenceNumbers: [1], sentences: ['Oración.'] }];
 
 const GENERATION = {
   contextSent: { meal_types: ['lunch'] },
@@ -102,6 +108,10 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     expect(include.aiGenerations).toMatchObject({ orderBy: { generatedAt: 'desc' }, take: 1 });
     expect(include.aiGenerations.select).not.toHaveProperty('contextSent');
     expect(include.aiGenerations.select).not.toHaveProperty('rawResponse');
+    // Del retrieval viaja solo el estado; las citas, solo las vigentes (T50).
+    expect(include.aiGenerations.select).toMatchObject({ retrievalStatus: true });
+    expect(include.aiGenerations.select).not.toHaveProperty('retrieval');
+    expect(include.citations).toMatchObject({ where: { removedAt: null }, orderBy: { position: 'asc' } });
   });
 
   it('createGenerated escribe plan, contenido, hallazgos y generación en una sola transacción', async () => {
@@ -113,6 +123,7 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
       fields: { introduction: 'Hola' },
       meals: MEALS,
       findings: FINDINGS,
+      citations: CITATIONS,
       generation: GENERATION,
     });
 
@@ -124,6 +135,10 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     expect(prisma.finding.createMany).toHaveBeenCalledWith({ data: [{ ...FINDINGS[0], planId: 'plan-1' }] });
     expect(prisma.aiGeneration.create).toHaveBeenCalledWith({
       data: { ...GENERATION, planId: 'plan-1', patientId: 'p-1', nutritionistId: 'nutri-1' },
+      select: { id: true },
+    });
+    expect(prisma.planCitation.createMany).toHaveBeenCalledWith({
+      data: [{ ...CITATIONS[0], planId: 'plan-1', aiGenerationId: 'gen-1' }],
     });
     expect(prisma.plan.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'plan-1', patientId: 'p-1', nutritionistId: 'nutri-1' } }),
@@ -144,6 +159,7 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
 
     expect(prisma.plan.create.mock.calls[0][0].data.nutritionistId).toBe('nutri-1');
     expect(prisma.finding.createMany).not.toHaveBeenCalled();
+    expect(prisma.planCitation.createMany).not.toHaveBeenCalled();
   });
 
   it('recordFailedGeneration registra la traza sin plan, con el paciente y el nutricionista', async () => {
@@ -161,7 +177,12 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     const prisma = createFakePrisma();
     const repository = createPlanRepository({ prisma });
 
-    await repository.replaceDraft('plan-1', 'p-1', 'nutri-1', { fields: { introduction: 'Nueva' }, meals: MEALS, findings: FINDINGS });
+    await repository.replaceDraft('plan-1', 'p-1', 'nutri-1', {
+      fields: { introduction: 'Nueva' },
+      meals: MEALS,
+      findings: FINDINGS,
+      citationIds: ['cita-1'],
+    });
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.plan.updateMany).toHaveBeenCalledWith({
@@ -172,18 +193,37 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     expect(prisma.planMeal.deleteMany).toHaveBeenCalledWith({ where: { planId: 'plan-1' } });
     expect(prisma.planMeal.create.mock.calls[0][0].data).toMatchObject({ id: 'm-1', planId: 'plan-1' });
     expect(prisma.finding.createMany).toHaveBeenCalledWith({ data: [{ ...FINDINGS[0], planId: 'plan-1' }] });
+    // Las vigentes que no se conservan se marcan como quitadas; no se borran.
+    expect(prisma.planCitation.updateMany).toHaveBeenCalledWith({
+      where: { planId: 'plan-1', removedAt: null, id: { notIn: ['cita-1'] } },
+      data: { removedAt: expect.any(Date) },
+    });
   });
 
   it('replaceDraft no toca nada cuando el plan es ajeno (0 filas)', async () => {
     const prisma = createFakePrisma({ updateCount: 0 });
     const repository = createPlanRepository({ prisma });
 
-    const result = await repository.replaceDraft('plan-ajeno', 'p-1', 'nutri-1', { fields: {}, meals: MEALS, findings: FINDINGS });
+    const result = await repository.replaceDraft('plan-ajeno', 'p-1', 'nutri-1', {
+      fields: {},
+      meals: MEALS,
+      findings: FINDINGS,
+      citationIds: [],
+    });
 
     expect(result).toBeNull();
+    expect(prisma.planCitation.updateMany).not.toHaveBeenCalled();
     expect(prisma.finding.deleteMany).not.toHaveBeenCalled();
     expect(prisma.planMeal.deleteMany).not.toHaveBeenCalled();
     expect(prisma.planMeal.create).not.toHaveBeenCalled();
+  });
+
+  it('replaceDraft sin citationIds no llega a Prisma: quitaría todas las citas', () => {
+    const prisma = createFakePrisma();
+    const repository = createPlanRepository({ prisma });
+
+    expect(() => repository.replaceDraft('plan-1', 'p-1', 'nutri-1', { fields: {}, meals: [], findings: [] })).toThrow();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('replaceFindings bloquea el borrador propio antes de borrar y crear sus hallazgos en una transacción', async () => {
@@ -223,7 +263,7 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     it('ninguna operación llega a Prisma', () => {
       const prisma = createFakePrisma();
       const repository = createPlanRepository({ prisma });
-      const content = { patientId: 'p-1', fields: {}, meals: [], findings: [], generation: GENERATION };
+      const content = { patientId: 'p-1', fields: {}, meals: [], findings: [], citationIds: [], generation: GENERATION };
 
       expect(() => repository.findAllForPatient('p-1', nutritionistId)).toThrow();
       expect(() => repository.findByIdForPatient('plan-1', 'p-1', nutritionistId)).toThrow();

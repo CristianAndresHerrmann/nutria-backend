@@ -30,6 +30,12 @@ function findingSortKey(plan) {
   };
 }
 
+// El campo de la cita con el nombre del texto del plan al que corresponde.
+const CITATION_FIELDS = {
+  situational_diagnosis: 'situationalDiagnosis',
+  contextual_recommendations: 'contextualRecommendations',
+};
+
 function compareKeys(a, b) {
   for (let index = 0; index < a.length; index += 1) {
     if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1;
@@ -48,10 +54,16 @@ function sortFindings(plan) {
 // nutritionistId no viaja: el único dueño posible de un plan que el
 // nutricionista ve es él mismo. De las generaciones, el resumen de la última
 // queda en `generation` (null si el plan no salió de una generación): el
-// editor la muestra como propuesta de la IA, editable (RNF-12).
+// editor la muestra como propuesta de la IA, editable (RNF-12). Las citas
+// vigentes viajan con el texto al que corresponden (T50).
 function serializePlan(plan) {
-  const { nutritionistId: _nutritionistId, aiGenerations = [], ...rest } = plan;
-  return { ...rest, findings: sortFindings(plan), generation: aiGenerations[0] ?? null };
+  const { nutritionistId: _nutritionistId, aiGenerations = [], citations = [], ...rest } = plan;
+  return {
+    ...rest,
+    findings: sortFindings(plan),
+    citations: citations.map((citation) => ({ ...citation, field: CITATION_FIELDS[citation.field] })),
+    generation: aiGenerations[0] ?? null,
+  };
 }
 
 module.exports = { serializePlan };

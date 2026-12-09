@@ -50,6 +50,8 @@ const PLAN_TEXT_MAX_LENGTH = 10000;
 const SHORT_TEXT_MAX_LENGTH = 500;
 const MAX_OPTIONS_PER_MEAL = 10;
 const MAX_ITEMS_PER_OPTION = 15;
+// Las que puede traer una propuesta (contrato de DA-55).
+const MAX_CITATIONS = 20;
 
 function planText(maxLength) {
   return optionalField(z.string().max(maxLength, `No puede superar los ${maxLength} caracteres`));
@@ -87,7 +89,10 @@ const mealSchema = z.strictObject({
 
 // PUT /patients/:id/plans/:planId: reemplazo completo del borrador. Un texto
 // omitido se guarda como null. Las recomendaciones clínicas son texto: las que
-// se toman del catálogo se copian (DA-16, DA-27).
+// se toman del catálogo se copian (DA-16, DA-27). citationIds son las citas
+// vigentes que se conservan (T50): una que no está se quita. Es obligatorio,
+// como el resto del reemplazo, para que omitirlo no borre las citas. Que sean
+// citas vigentes de este plan lo controla el servicio.
 const updatePlanSchema = z.strictObject({
   situationalDiagnosis: planText(PLAN_TEXT_MAX_LENGTH),
   introduction: planText(PLAN_TEXT_MAX_LENGTH),
@@ -100,6 +105,10 @@ const updatePlanSchema = z.strictObject({
     .array(mealSchema)
     .max(MEAL_TYPES.length, `El plan no puede tener más de ${MEAL_TYPES.length} comidas`)
     .refine((meals) => hasNoRepeats(meals.map(({ mealType }) => mealType)), 'Hay tipos de comida repetidos'),
+  citationIds: z
+    .array(z.guid('La cita no es válida'))
+    .max(MAX_CITATIONS, `El plan no puede tener más de ${MAX_CITATIONS} citas`)
+    .refine(hasNoRepeats, 'Hay citas repetidas'),
 });
 
 // /patients/:id/plans/:planId. z.guid() por lo mismo que patientIdParamsSchema.

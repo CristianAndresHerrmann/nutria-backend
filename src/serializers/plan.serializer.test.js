@@ -6,7 +6,25 @@ describe('plan.serializer', () => {
 
     const result = serializePlan({ id: 'plan-1', nutritionistId: 'nutri-1', meals: [], findings: [], aiGenerations: [generation] });
 
-    expect(result).toEqual({ id: 'plan-1', meals: [], findings: [], generation });
+    expect(result).toEqual({ id: 'plan-1', meals: [], findings: [], citations: [], generation });
+  });
+
+  it('las citas vigentes viajan con el nombre del texto del plan al que corresponden (T50)', () => {
+    const citation = { id: 'c-1', title: 'Guía', organization: 'Org', year: 2020, page: 3, sentences: ['Oración.'] };
+
+    const { citations } = serializePlan({
+      id: 'plan-1',
+      aiGenerations: [],
+      citations: [
+        { ...citation, field: 'situational_diagnosis' },
+        { ...citation, id: 'c-2', field: 'contextual_recommendations' },
+      ],
+    });
+
+    expect(citations).toEqual([
+      { ...citation, field: 'situationalDiagnosis' },
+      { ...citation, id: 'c-2', field: 'contextualRecommendations' },
+    ]);
   });
 
   it('un plan sin generación tiene generation null', () => {
