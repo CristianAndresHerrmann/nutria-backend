@@ -197,8 +197,33 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
       rawResponse: '{"meals": []}',
       result: 'success',
       validationResult: 'blocking',
+      proposal: expect.any(Object),
     });
     expect(data.citations).toEqual([]);
+  });
+
+  it('guarda en la traza la foto de la propuesta tal como se creó el borrador (T72, DA-62)', async () => {
+    const { service, planRepository } = setup();
+
+    await service.generate('p-1', 'nutri-1', LUNCH_ONLY);
+
+    const [, data] = planRepository.createGenerated.mock.calls[0];
+    const { proposal } = data.generation;
+    expect(proposal.fields).toEqual({ ...data.fields });
+    expect(proposal.meals).toHaveLength(1);
+    expect(proposal.meals[0]).toMatchObject({ mealType: 'lunch', instructions: null });
+    expect(proposal.meals[0].options[0].items.map(({ type, foodName, originalText }) => [type, foodName ?? originalText])).toEqual([
+      ['food', 'Pollo'],
+      ['food', 'Zanahoria'],
+      ['unrecognized', 'Mate cocido'],
+    ]);
+    // Sin ids: se regeneran en cada guardado.
+    expect(proposal.meals[0].options[0]).not.toHaveProperty('id');
+    expect(proposal.findings).toEqual({
+      blocking: 1,
+      warning: 1,
+      byType: { composition: 1, unrecognized_item: 1 },
+    });
   });
 
   it('llama al servicio de IA por POST /plan-proposals con el tope propio de la generación', async () => {
@@ -453,6 +478,8 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
       'nutri-1',
       expect.objectContaining({ result: 'provider_error', retrievalStatus: 'ok', retrieval: RETRIEVAL }),
     );
+    // Sin propuesta no hay foto (ai_generation_proposal_chk).
+    expect(planRepository.recordFailedGeneration.mock.calls[0][2]).not.toHaveProperty('proposal');
   });
 
   it.each([

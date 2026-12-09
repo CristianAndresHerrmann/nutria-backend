@@ -1,5 +1,6 @@
 const { createPlanService } = require('./plan.service');
 const { createPlanValidationService, PLAN_NOT_FOUND_MESSAGE } = require('./planValidation.service');
+const { planSnapshot } = require('../domain/trazabilidad/planModifications');
 
 const GROUPS = [
   { id: 'carnes', name: 'Carnes', parentId: null },
@@ -57,9 +58,19 @@ const STORED_PLAN = {
 
 const lunch = (items) => [{ mealType: 'lunch', instructions: null, options: [{ description: null, items }] }];
 
+// La línea base de las modificaciones (T72): por defecto, un plan sin
+// propuesta guardada ni plan de origen.
+const NO_BASELINE = { aiGeneration: null, previousPlan: null, removedCitationCount: 0 };
+
 // restrictionConditionCount y medication definen el aviso de RF-45: por
 // defecto el paciente tiene una alergia cargada.
-function setup({ conditions = [], stored = STORED_PLAN, restrictionConditionCount = 1, medication = null } = {}) {
+function setup({
+  conditions = [],
+  stored = STORED_PLAN,
+  restrictionConditionCount = 1,
+  medication = null,
+  baseline = NO_BASELINE,
+} = {}) {
   const owns = (id, patientId, nutritionistId) => id === 'plan-1' && patientId === 'p-1' && nutritionistId === 'nutri-1';
   const planRepository = {
     findAllForPatient: vi.fn(async () => [{ id: 'plan-1', status: 'draft', approvedAt: null }]),
@@ -68,6 +79,12 @@ function setup({ conditions = [], stored = STORED_PLAN, restrictionConditionCoun
     replaceDraft: vi.fn(async (id, patientId, nutritionistId, data) => (owns(id, patientId, nutritionistId) ? { id, ...data } : null)),
     approve: vi.fn(async (id, patientId, nutritionistId, data) => ({ ...stored, status: 'approved', ...data })),
     createCopy: vi.fn(async (nutritionistId, data) => ({ id: 'plan-2', status: 'draft', ...data })),
+    findModificationBaseline: vi.fn(async (id, patientId, nutritionistId) =>
+      owns(id, patientId, nutritionistId) ? baseline : null,
+    ),
+    findTraceForPatient: vi.fn(async (id, patientId, nutritionistId) =>
+      owns(id, patientId, nutritionistId) ? { id, status: stored.status, aiGenerations: [], modification: null } : null,
+    ),
   };
   const validation = createPlanValidationService({
     planRepository,
@@ -434,6 +451,84 @@ describe('plan.service.approve (RF-44 a RF-46, RF-53)', () => {
     expect(planRepository.approve).not.toHaveBeenCalled();
   });
 
+  it('registra las modificaciones contra la propuesta de la generación (RF-41, T72)', async () => {
+    // La IA propuso la pera y un texto libre; el profesional cambió el texto
+    // libre por la receta y reescribió la introducción.
+    const [storedOption] = STORED_PLAN.meals[0].options;
+    const proposal = planSnapshot({
+      ...STORED_PLAN,
+      introduction: 'Introducción de la IA',
+      meals: [
+        {
+          ...STORED_PLAN.meals[0],
+          options: [{ ...storedOption, items: [storedOption.items[0], { type: 'unrecognized', originalText: 'Guiso' }] }],
+        },
+      ],
+      findings: [{ type: 'unrecognized_item', severity: 'blocking' }],
+    });
+    const { service, planRepository } = setup({
+      baseline: { aiGeneration: { id: 'gen-1', proposal }, previousPlan: null, removedCitationCount: 1 },
+    });
+
+    await service.approve('p-1', 'plan-1', 'nutri-1', {});
+
+    expect(planRepository.findModificationBaseline).toHaveBeenCalledWith('plan-1', 'p-1', 'nutri-1');
+    const { modification } = planRepository.approve.mock.calls[0][3];
+    expect(modification).toMatchObject({
+      baseline: 'ai_generation',
+      aiGenerationId: 'gen-1',
+      baselineItemCount: 2,
+      keptItemCount: 1,
+      replacedItemCount: 1,
+      editedTextFields: ['introduction'],
+      removedCitationCount: 1,
+      findings: {
+        baseline: { blocking: 1 },
+        approved: { blocking: 0, warning: 1, byType: { composition: 1 } },
+      },
+    });
+    expect(modification.summary.meals[0].replaced).toEqual([
+      { from: { type: 'unrecognized', name: 'Guiso' }, to: { type: 'recipe', name: null } },
+    ]);
+  });
+
+  it('una copia registra las modificaciones contra su plan de origen (RF-42)', async () => {
+    const { service, planRepository } = setup({
+      baseline: { aiGeneration: null, previousPlan: { ...STORED_PLAN, status: 'approved' }, removedCitationCount: 0 },
+    });
+
+    await service.approve('p-1', 'plan-1', 'nutri-1', {});
+
+    expect(planRepository.approve.mock.calls[0][3].modification).toMatchObject({
+      baseline: 'previous_plan',
+      aiGenerationId: null,
+      baselineItemCount: 2,
+      keptItemCount: 2,
+      editedTextFields: [],
+      summary: { meals: [] },
+    });
+  });
+
+  it('un plan generado antes de T72 se aprueba con el registro sin línea base', async () => {
+    const { service, planRepository } = setup({
+      baseline: { aiGeneration: { id: 'gen-0', proposal: null }, previousPlan: null, removedCitationCount: 0 },
+    });
+
+    await service.approve('p-1', 'plan-1', 'nutri-1', {});
+
+    const { modification } = planRepository.approve.mock.calls[0][3];
+    expect(modification).toMatchObject({ baseline: 'unavailable', aiGenerationId: null, editedTextFields: [] });
+    expect(modification).not.toHaveProperty('baselineItemCount');
+  });
+
+  it('con un bloqueo no calcula las modificaciones', async () => {
+    const { service, planRepository } = setup({ conditions: [PERA_ALLERGY] });
+
+    await service.approve('p-1', 'plan-1', 'nutri-1', {}).catch(() => {});
+
+    expect(planRepository.findModificationBaseline).not.toHaveBeenCalled();
+  });
+
   it('si el borrador se editó mientras se aprobaba responde 409 PLAN_CHANGED', async () => {
     const { service, planRepository } = setup();
     planRepository.approve.mockResolvedValueOnce(null);
@@ -450,6 +545,27 @@ describe('plan.service.approve (RF-44 a RF-46, RF-53)', () => {
     await expect(service.approve(patientId, 'plan-1', nutritionistId, {})).rejects.toMatchObject({ status: 404 });
     expect(planRepository.approve).not.toHaveBeenCalled();
     expect(planRepository.replaceFindings).not.toHaveBeenCalled();
+  });
+});
+
+describe('plan.service.trace — la traza del plan (RF-41, RNF-11)', () => {
+  it('devuelve la traza del plan del nutricionista', async () => {
+    const { service, planRepository } = setup();
+
+    await expect(service.trace('p-1', 'plan-1', 'nutri-1')).resolves.toMatchObject({ id: 'plan-1', modification: null });
+    expect(planRepository.findTraceForPatient).toHaveBeenCalledWith('plan-1', 'p-1', 'nutri-1');
+  });
+
+  it.each([
+    ['de otro nutricionista', 'p-1', 'nutri-2'],
+    ['de otro paciente', 'p-2', 'nutri-1'],
+  ])('la traza de un plan %s da 404', async (_, patientId, nutritionistId) => {
+    const { service } = setup();
+
+    await expect(service.trace(patientId, 'plan-1', nutritionistId)).rejects.toMatchObject({
+      status: 404,
+      message: PLAN_NOT_FOUND_MESSAGE,
+    });
   });
 });
 

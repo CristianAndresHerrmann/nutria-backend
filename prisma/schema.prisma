@@ -585,6 +585,7 @@ model Plan {
   aiGenerations AiGeneration[]
   recipes       Recipe[]
   citations     PlanCitation[]
+  modification  PlanModification?
 
   @@unique([patientId, version])
   @@unique([id, patientId, nutritionistId])
@@ -798,6 +799,15 @@ enum AiValidationResult {
 // recuperaciones fallidas es un WHERE. Las dos son null en las generaciones
 // anteriores a T50 o de un servicio sin RAG; CHECK ai_generation_retrieval_chk en
 // la migración: las dos presentes o las dos ausentes.
+//
+// T72 (DA-62): proposal es la propuesta tal como se creó el borrador (los siete
+// textos, las comidas, las opciones y los ítems resueltos, y el conteo de los
+// hallazgos iniciales), armada por proposalSnapshot. Es la línea base contra la
+// que la aprobación registra lo que cambió el profesional (RF-41): el borrador
+// se pisa en cada guardado y rawResponse trae códigos cortos que no se pueden
+// volver a resolver. Es traza, no un plan: nunca se lee para mostrar ni para
+// validar. null en las generaciones fallidas (CHECK ai_generation_proposal_chk)
+// y en las exitosas anteriores a T72.
 model AiGeneration {
   id               String              @id @default(uuid()) @db.Uuid
   planId           String?             @map("plan_id") @db.Uuid
@@ -821,9 +831,11 @@ model AiGeneration {
   validationResult AiValidationResult? @map("validation_result")
   retrievalStatus  RetrievalStatus?    @map("retrieval_status")
   retrieval        Json?
+  proposal         Json?
   generatedAt      DateTime            @default(now()) @map("generated_at")
 
-  citations PlanCitation[]
+  citations     PlanCitation[]
+  modifications PlanModification[]
 
   @@index([planId])
   @@index([patientId])
@@ -891,4 +903,54 @@ model PlanCitation {
   @@unique([planId, position])
   @@index([aiGenerationId])
   @@map("plan_citation")
+}
+
+// Contra qué se comparó el plan aprobado (DA-62): la propuesta de su generación,
+// el plan aprobado del que se copió (RF-42), o nada, si es un plan generado antes
+// de que se guardara la propuesta.
+enum PlanModificationBaseline {
+  ai_generation
+  previous_plan
+  unavailable
+
+  @@map("plan_modification_baseline")
+}
+
+// Las modificaciones del profesional antes de aprobar (RF-41, T72, DA-62): una
+// fila por plan aprobado, escrita en la transacción de la aprobación. Ajusta el
+// GENERACION_IA.modificaciones_profesional del Anexo A: va en una tabla del plan
+// porque una copia no tiene generación.
+//   - Los conteos son de ítems: los conservados, los agregados, los quitados y
+//     los reemplazados (un quitado y un agregado en la misma opción). La
+//     proporción de ítems modificados es (quitados + reemplazados) / línea base.
+//   - editedTextFields: los textos del plan que cambiaron (nombres de la API).
+//   - findings: conteo de hallazgos por severidad y tipo, en la línea base (null
+//     sin línea base) y al aprobar.
+//   - summary: el detalle por comida, con los nombres de lo agregado, quitado y
+//     reemplazado. null sin línea base.
+// CHECK en la migración agrega_modificaciones_del_profesional:
+// plan_modification_baseline_chk (aiGenerationId si y solo si baseline =
+// ai_generation), plan_modification_counts_chk (conteos y summary presentes si y
+// solo si hay línea base; no negativos; conservados + quitados + reemplazados =
+// línea base). Se aísla por su plan, como los hallazgos.
+model PlanModification {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  planId               String                   @unique @map("plan_id") @db.Uuid
+  plan                 Plan                     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  baseline             PlanModificationBaseline
+  aiGenerationId       String?                  @map("ai_generation_id") @db.Uuid
+  aiGeneration         AiGeneration?            @relation(fields: [aiGenerationId], references: [id], onDelete: Cascade)
+  baselineItemCount    Int?                     @map("baseline_item_count")
+  keptItemCount        Int?                     @map("kept_item_count")
+  addedItemCount       Int?                     @map("added_item_count")
+  removedItemCount     Int?                     @map("removed_item_count")
+  replacedItemCount    Int?                     @map("replaced_item_count")
+  editedTextFields     String[]                 @default([]) @map("edited_text_fields")
+  removedCitationCount Int                      @default(0) @map("removed_citation_count")
+  findings             Json
+  summary              Json?
+  recordedAt           DateTime                 @default(now()) @map("recorded_at")
+
+  @@index([aiGenerationId])
+  @@map("plan_modification")
 }

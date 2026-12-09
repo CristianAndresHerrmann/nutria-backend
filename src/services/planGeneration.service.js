@@ -13,6 +13,7 @@ const { buildGenerationContext } = require('../domain/generacion/buildContext');
 const { resolveProposal, proposalMatchesMealTypes } = require('../domain/generacion/resolveProposal');
 const { clinicalRecommendationsText } = require('../domain/generacion/planTexts');
 const { buildCitations } = require('../domain/generacion/citations');
+const { proposalSnapshot } = require('../domain/trazabilidad/planModifications');
 const { PLAN_TEXT_MAX_LENGTH } = require('../schemas/plan.schema');
 const { validationResult } = require('../domain/reglas/validatePlan');
 const { planProposalResponseSchema, generationInfoSchema } = require('../schemas/iaProposal.schema');
@@ -74,7 +75,9 @@ function generationRow(info, contextSent) {
 //      las patologías del paciente, que no redacta la IA (DA-28, DA-43).
 //   4. Guarda el borrador, sus ítems, sus hallazgos, sus citas y la traza en una
 //      sola transacción (RNF-02: nunca queda un plan a medias). El texto citado
-//      se arma con las oraciones recuperadas (T50, DA-55).
+//      se arma con las oraciones recuperadas (T50, DA-55). La traza lleva la
+//      foto de la propuesta, contra la que la aprobación registra lo que cambió
+//      el profesional (T72, DA-62).
 // Si la IA falla, responde 503 IA_UNAVAILABLE con reason y no crea ningún plan;
 // la traza de la falla queda sin plan cuando el servicio informó la llamada al
 // proveedor (DA-31). El paciente sale del filtro por el nutricionista del token
@@ -180,10 +183,12 @@ function createPlanGenerationService({
 
       const pathologyIds = inputs.conditions.map(({ pathologyId }) => pathologyId).filter(Boolean);
       const clinical = await recommendations.findActiveForPathologies(nutritionistId, pathologyIds);
+      const planFields = { ...fields, clinicalRecommendations: clinicalRecommendationsText(clinical, PLAN_TEXT_MAX_LENGTH) };
+      const recipeNames = new Map([...codes.recipes.values()].map((recipe) => [recipe.id, recipe.name]));
 
       return plans.createGenerated(nutritionistId, {
         patientId,
-        fields: { ...fields, clinicalRecommendations: clinicalRecommendationsText(clinical, PLAN_TEXT_MAX_LENGTH) },
+        fields: planFields,
         meals,
         findings,
         citations,
@@ -191,6 +196,8 @@ function createPlanGenerationService({
           ...generationRow(parsed.data.generation, context),
           result: AiGenerationResult.success,
           validationResult: validationResult(findings),
+          // La línea base de las modificaciones del profesional (T72, DA-62).
+          proposal: proposalSnapshot({ fields: planFields, meals, findings }, recipeNames),
         },
       });
     },

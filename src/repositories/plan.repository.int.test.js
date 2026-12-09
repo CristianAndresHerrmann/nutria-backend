@@ -363,6 +363,13 @@ describe('ai_generation — CHECK de las migraciones', () => {
   });
 });
 
+// Un registro de modificaciones sin línea base (T72): el mínimo que acepta la
+// aprobación.
+const UNAVAILABLE = {
+  baseline: 'unavailable', editedTextFields: [], removedCitationCount: 0,
+  findings: { baseline: null, approved: { blocking: 0, warning: 1, byType: { composition: 1 } } },
+};
+
 describe('aprobación, versión y vínculo entre planes contra Postgres (T63)', () => {
   const warning = (plan) => [{
     type: 'composition', severity: 'warning', optionId: plan.meals[0].options[0].id, message: 'Composición ficticia',
@@ -370,7 +377,7 @@ describe('aprobación, versión y vínculo entre planes contra Postgres (T63)', 
 
   function approve(plan, overrides = {}) {
     return plans.approve(plan.id, owner.patient.id, owner.nutritionist.id, {
-      findings: warning(plan), expectedUpdatedAt: plan.updatedAt, ...overrides,
+      findings: warning(plan), expectedUpdatedAt: plan.updatedAt, modification: UNAVAILABLE, ...overrides,
     });
   }
 
@@ -437,7 +444,7 @@ describe('aprobación, versión y vínculo entre planes contra Postgres (T63)', 
     const before = await snapshotDatabase();
 
     expect(await plans.approve(draft.id, owner.patient.id, other.nutritionist.id, {
-      findings: [], expectedUpdatedAt: draft.updatedAt,
+      findings: [], expectedUpdatedAt: draft.updatedAt, modification: UNAVAILABLE,
     })).toBeNull();
     // Con el paciente ajeno, la base lo rechaza por la versión o por la FK compuesta.
     await expect(copyOf(draft, { nutritionistId: other.nutritionist.id }))
@@ -500,5 +507,112 @@ describe('aprobación, versión y vínculo entre planes contra Postgres (T63)', 
 
     await expect(prisma.plan.update({ where: { id: draft.id }, data: { previousPlanId: draft.id } }))
       .rejects.toThrow('plan_previous_plan_chk');
+  });
+});
+
+describe('modificaciones del profesional y traza del plan contra Postgres (T72)', () => {
+  const PROPOSAL = { fields: {}, meals: [], findings: { blocking: 0, warning: 1, byType: { unrecognized_item: 1 } } };
+
+  // Un registro contra la propuesta de la generación, con los conteos
+  // coherentes (conservados + quitados + reemplazados = línea base).
+  function againstGeneration(aiGenerationId, overrides = {}) {
+    return {
+      baseline: 'ai_generation', aiGenerationId, baselineItemCount: 3, keptItemCount: 1, addedItemCount: 1,
+      removedItemCount: 1, replacedItemCount: 1, editedTextFields: ['introduction'], removedCitationCount: 1,
+      findings: { baseline: PROPOSAL.findings, approved: UNAVAILABLE.findings.approved },
+      summary: { meals: [] }, ...overrides,
+    };
+  }
+
+  async function generatedWithProposal() {
+    const plan = await createGenerated(draftContent(), generationData({ proposal: PROPOSAL }));
+    const [generation] = await prisma.aiGeneration.findMany({ where: { planId: plan.id } });
+    return { plan, generation };
+  }
+
+  function approveWith(plan, modification) {
+    return plans.approve(plan.id, owner.patient.id, owner.nutritionist.id, {
+      findings: [], expectedUpdatedAt: plan.updatedAt, modification,
+    });
+  }
+
+  it('la aprobación escribe el registro en su transacción, y la traza lo devuelve con la generación', async () => {
+    const { plan, generation } = await generatedWithProposal();
+
+    await approveWith(plan, againstGeneration(generation.id));
+    const trace = await plans.findTraceForPatient(plan.id, owner.patient.id, owner.nutritionist.id);
+
+    expect(trace).toMatchObject({
+      id: plan.id,
+      status: 'approved',
+      aiGenerations: [{ id: generation.id, proposal: PROPOSAL, contextSent: { meal_types: ['lunch'] }, rawResponse: '{}' }],
+      modification: { baseline: 'ai_generation', aiGenerationId: generation.id, replacedItemCount: 1, editedTextFields: ['introduction'] },
+    });
+  });
+
+  it('un borrador no tiene registro, y la traza de otro nutricionista o de otro paciente no se encuentra', async () => {
+    const { plan } = await generatedWithProposal();
+
+    expect(await plans.findTraceForPatient(plan.id, owner.patient.id, owner.nutritionist.id)).toMatchObject({ modification: null });
+    expect(await plans.findTraceForPatient(plan.id, owner.patient.id, other.nutritionist.id)).toBeNull();
+    expect(await plans.findTraceForPatient(plan.id, other.patient.id, owner.nutritionist.id)).toBeNull();
+  });
+
+  it('findModificationBaseline trae la propuesta, el plan de origen de una copia y las citas quitadas', async () => {
+    const source = await createWithCitations();
+    await plans.replaceDraft(source.id, owner.patient.id, owner.nutritionist.id, { ...draftContent(), citationIds: [source.citations[0].id] });
+    const reread = await plans.findByIdForPatient(source.id, owner.patient.id, owner.nutritionist.id);
+
+    const baseline = await plans.findModificationBaseline(source.id, owner.patient.id, owner.nutritionist.id);
+    expect(baseline).toMatchObject({ aiGeneration: { proposal: null }, previousPlan: null, removedCitationCount: 1 });
+
+    await approveWith(reread, UNAVAILABLE);
+    const { meals, fields } = draftContent();
+    const copy = await plans.createCopy(owner.nutritionist.id, { patientId: owner.patient.id, previousPlanId: source.id, fields, meals, findings: [] });
+    const copyBaseline = await plans.findModificationBaseline(copy.id, owner.patient.id, owner.nutritionist.id);
+
+    expect(copyBaseline).toMatchObject({ aiGeneration: null, previousPlan: { id: source.id, status: 'approved' }, removedCitationCount: 0 });
+    expect(copyBaseline.previousPlan.meals[0].options[0].items).toHaveLength(1);
+    expect(await plans.findModificationBaseline(copy.id, owner.patient.id, other.nutritionist.id)).toBeNull();
+  });
+
+  it('una aprobación rechazada por otro registro del mismo plan no deja el plan aprobado (UNIQUE plan_id)', async () => {
+    const { plan, generation } = await generatedWithProposal();
+    await prisma.planModification.create({ data: { ...againstGeneration(generation.id), planId: plan.id } });
+    const before = await snapshotDatabase();
+
+    await expect(approveWith(plan, againstGeneration(generation.id))).rejects.toMatchObject({ code: 'P2002' });
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it.each([
+    ['contra la generación sin la generación', (id) => againstGeneration(id, { aiGenerationId: null }), 'plan_modification_baseline_chk'],
+    ['contra el plan de origen con una generación', (id) => againstGeneration(id, { baseline: 'previous_plan' }), 'plan_modification_baseline_chk'],
+    ['con línea base y sin conteos', (id) => againstGeneration(id, { keptItemCount: null }), 'plan_modification_counts_chk'],
+    ['con línea base y sin detalle', (id) => againstGeneration(id, { summary: undefined }), 'plan_modification_counts_chk'],
+    ['con conteos que no suman la línea base', (id) => againstGeneration(id, { keptItemCount: 2 }), 'plan_modification_counts_chk'],
+    ['con un conteo negativo', (id) => againstGeneration(id, { addedItemCount: -1 }), 'plan_modification_counts_chk'],
+    ['sin línea base y con conteos', () => ({ ...UNAVAILABLE, baselineItemCount: 0 }), 'plan_modification_counts_chk'],
+  ])('rechaza un registro %s', async (_label, build, constraint) => {
+    const { plan, generation } = await generatedWithProposal();
+    const before = await snapshotDatabase();
+
+    await expect(prisma.planModification.create({ data: { ...build(generation.id), planId: plan.id } })).rejects.toThrow(constraint);
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('ai_generation_proposal_chk rechaza una propuesta en una generación fallida', async () => {
+    await expect(plans.recordFailedGeneration(owner.patient.id, owner.nutritionist.id,
+      generationData({ result: 'provider_error', rawResponse: null, validationResult: null, proposal: PROPOSAL })))
+      .rejects.toThrow('ai_generation_proposal_chk');
+  });
+
+  it('borrar un paciente borra en cascada los registros de sus planes', async () => {
+    const { plan, generation } = await generatedWithProposal();
+    await approveWith(plan, againstGeneration(generation.id));
+
+    await prisma.patient.delete({ where: { id: owner.patient.id } });
+
+    expect(await prisma.planModification.count()).toBe(0);
   });
 });

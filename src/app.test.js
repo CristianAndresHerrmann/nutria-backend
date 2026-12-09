@@ -1451,6 +1451,18 @@ describe('POST /patients/:id/plans/:planId/approve y /copy — validación de la
     expect(copySpy).not.toHaveBeenCalled();
   });
 
+  it('la traza con query responde 400 y con un planId que no es UUID 404, sin llegar al servicio (T72)', async () => {
+    const traceSpy = vi.spyOn(planService, 'trace');
+
+    expectUniformError(await request(`${PLAN_PATH}/trace?full=1`, { token: validToken() }), 400, 'VALIDATION_ERROR');
+    expectUniformError(
+      await request('/patients/77777777-7777-4777-8777-777777777777/plans/no-es-uuid/trace', { token: validToken() }),
+      404,
+      'NOT_FOUND',
+    );
+    expect(traceSpy).not.toHaveBeenCalled();
+  });
+
   it('un planId que no es UUID responde 404 en las dos rutas', async () => {
     const path = '/patients/77777777-7777-4777-8777-777777777777/plans/no-es-uuid';
 

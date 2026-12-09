@@ -6,6 +6,7 @@ const measurements = require('./repositories/measurement.repository');
 const recipes = require('./repositories/recipe.repository');
 const plans = require('./repositories/plan.repository');
 const { prisma, createCatalog, createTenant, snapshotDatabase, draftContent, generationData } = require('./test/integration');
+const { proposalSnapshot } = require('./domain/trazabilidad/planModifications');
 
 let server;
 let baseUrl;
@@ -669,5 +670,114 @@ describe('Aprobación y versionado del plan — API real + Postgres (T63)', () =
     expect((await request(`${underOwn}/approve`, other.nutritionist, 'POST', {})).status).toBe(404);
     expect((await request(`${underOwn}/copy`, other.nutritionist, 'POST')).status).toBe(404);
     expect(await snapshotDatabase()).toEqual(before);
+  });
+});
+
+// T72: el registro de las modificaciones del profesional y la traza del plan,
+// por la API real. Datos ficticios. El paciente owner tiene una alergia cargada
+// (no le faltan datos clínicos).
+describe('Modificaciones del profesional y traza del plan — API real + Postgres (T72)', () => {
+  const planPath = (tenant, id) => `/patients/${tenant.patient.id}/plans/${id}`;
+
+  // Un borrador generado con la foto de su propuesta, como lo deja planGeneration.
+  function generateWithProposal(tenant) {
+    const content = draftContent();
+    return plans.createGenerated(tenant.nutritionist.id, {
+      patientId: tenant.patient.id,
+      ...content,
+      generation: generationData({ proposal: proposalSnapshot(content) }),
+    });
+  }
+
+  it('generar → editar (reemplazo y texto) → aprobar deja la diferencia en la traza; una copia sin cambios, vacía', async () => {
+    const replacement = await prisma.food.create({ data: { name: 'Reemplazo ficticio', foodGroupId: catalog.group.id } });
+    const generated = await generateWithProposal(owner);
+    const path = planPath(owner, generated.id);
+
+    const draftTrace = await request(`${path}/trace`);
+    expect(draftTrace.status).toBe(200);
+    expect(draftTrace.body).toMatchObject({ planId: generated.id, status: 'draft', modification: null });
+    expect(draftTrace.body.generation.proposal.meals[0].options[0].items[0]).toMatchObject({
+      type: 'unrecognized',
+      originalText: 'Texto ficticio',
+    });
+
+    const edited = await request(path, owner.nutritionist, 'PUT', {
+      introduction: 'Introducción reescrita',
+      meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'food', foodId: replacement.id }] }] }],
+      citationIds: [],
+    });
+    expect(edited.status).toBe(200);
+    expect((await request(`${path}/approve`, owner.nutritionist, 'POST', {})).status).toBe(200);
+
+    const trace = await request(`${path}/trace`);
+    expect(trace.status).toBe(200);
+    expect(trace.body.generation).toMatchObject({ provider: 'fake', contextSent: { meal_types: ['lunch'] }, rawResponse: '{}' });
+    expect(trace.body.modification).toMatchObject({
+      baseline: 'ai_generation',
+      aiGenerationId: trace.body.generation.id,
+      baselineItemCount: 1,
+      keptItemCount: 0,
+      replacedItemCount: 1,
+      addedItemCount: 0,
+      removedItemCount: 0,
+      modifiedItemRatio: 1,
+      editedTextFields: ['introduction'],
+      findings: { baseline: { blocking: 0, warning: 1, byType: { unrecognized_item: 1 } }, approved: { blocking: 0 } },
+    });
+    expect(trace.body.modification.summary.meals[0].replaced).toEqual([
+      { from: { type: 'unrecognized', name: 'Texto ficticio' }, to: { type: 'food', name: 'Reemplazo ficticio' } },
+    ]);
+
+    // Plan nuevo a partir del aprobado, aprobado sin cambios: compara contra su origen.
+    const copy = await request(`${path}/copy`, owner.nutritionist, 'POST');
+    const copyPath = planPath(owner, copy.body.id);
+    expect((await request(`${copyPath}/approve`, owner.nutritionist, 'POST', {})).status).toBe(200);
+    const copyTrace = await request(`${copyPath}/trace`);
+    expect(copyTrace.body.generation).toBeNull();
+    expect(copyTrace.body.modification).toMatchObject({
+      baseline: 'previous_plan',
+      aiGenerationId: null,
+      baselineItemCount: 1,
+      keptItemCount: 1,
+      modifiedItemRatio: 0,
+      editedTextFields: [],
+      summary: { meals: [] },
+    });
+  });
+
+  it('un plan generado sin la foto de la propuesta se aprueba con el registro sin línea base', async () => {
+    const replacement = await prisma.food.create({ data: { name: 'Reemplazo ficticio', foodGroupId: catalog.group.id } });
+    const generated = await plans.createGenerated(owner.nutritionist.id, {
+      patientId: owner.patient.id, ...draftContent(), generation: generationData(),
+    });
+    const path = planPath(owner, generated.id);
+    await request(path, owner.nutritionist, 'PUT', {
+      meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'food', foodId: replacement.id }] }] }], citationIds: [],
+    });
+
+    expect((await request(`${path}/approve`, owner.nutritionist, 'POST', {})).status).toBe(200);
+
+    const { body } = await request(`${path}/trace`);
+    expect(body.modification).toMatchObject({
+      baseline: 'unavailable',
+      baselineItemCount: null,
+      modifiedItemRatio: null,
+      summary: null,
+      findings: { baseline: null },
+    });
+  });
+
+  it('la traza de otro nutricionista, de otro paciente o pedida por un administrador no se entrega', async () => {
+    const generated = await generateWithProposal(owner);
+    const admin = await prisma.nutritionist.create({
+      data: { name: 'Administrador ficticio', email: 'admin-traza@example.test', passwordHash: 'unused', role: 'admin' },
+    });
+
+    expect((await request(`${planPath(owner, generated.id)}/trace`, other.nutritionist)).status).toBe(404);
+    expect((await request(`${planPath(other, generated.id)}/trace`, other.nutritionist)).status).toBe(404);
+    expect((await request(`${planPath(other, generated.id)}/trace`)).status).toBe(404);
+    expect((await request(`${planPath(owner, generated.id)}/trace`, admin)).status).toBe(403);
+    expect((await request(`${planPath(owner, generated.id)}/trace`, null)).status).toBe(401);
   });
 });

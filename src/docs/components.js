@@ -746,6 +746,161 @@ const schemas = {
     },
   },
 
+  PlanModificationItem: {
+    type: 'object',
+    description: 'Un ítem en el detalle de las modificaciones, con el nombre que tenía en el plan.',
+    properties: {
+      type: { type: 'string', enum: ['food', 'food_group', 'recipe', 'unrecognized'] },
+      name: { type: 'string', nullable: true, example: 'Manzana' },
+    },
+  },
+
+  PlanFindingCounts: {
+    type: 'object',
+    description: 'Conteo de hallazgos por severidad y por tipo.',
+    properties: {
+      blocking: { type: 'integer', example: 0 },
+      warning: { type: 'integer', example: 1 },
+      byType: {
+        type: 'object',
+        additionalProperties: { type: 'integer' },
+        example: { composition: 1 },
+      },
+    },
+  },
+
+  PlanTrace: {
+    type: 'object',
+    description:
+      'Trazabilidad del plan (RF-41, RNF-11). No es parte del plan: el editor no la usa. Datos ficticios en ' +
+      'los ejemplos (RNF-08).',
+    properties: {
+      planId: { type: 'string', format: 'uuid' },
+      status: { $ref: '#/components/schemas/PlanStatus' },
+      generation: {
+        type: 'object',
+        nullable: true,
+        description: 'La generación asistida que produjo el plan, o `null` si el plan se copió de otro (RF-42).',
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          provider: { type: 'string', example: 'fake' },
+          model: { type: 'string', example: 'fake-deterministic' },
+          templateVersion: { type: 'string', example: 'plan_proposal_v13' },
+          contextSent: {
+            type: 'object',
+            description: 'El contexto anonimizado que se envió al servicio de IA, sin datos identificatorios (RNF-07).',
+          },
+          rawResponse: { type: 'string', nullable: true, description: 'La respuesta cruda del proveedor.' },
+          durationMs: { type: 'integer', example: 9200 },
+          inputTokens: { type: 'integer', nullable: true },
+          outputTokens: { type: 'integer', nullable: true },
+          reasoningTokens: { type: 'integer', nullable: true },
+          result: { type: 'string', enum: ['success'] },
+          validationResult: {
+            type: 'string',
+            enum: ['no_findings', 'warnings', 'blocking'],
+            description: 'Resultado de validar la propuesta tal como llegó, antes de cualquier edición.',
+          },
+          retrievalStatus: { type: 'string', nullable: true, enum: ['ok', 'empty', 'disabled', 'unavailable'] },
+          retrieval: {
+            type: 'object',
+            nullable: true,
+            description: 'Lo que el servicio de IA recuperó del corpus y envió en el prompt (DA-55).',
+          },
+          proposal: {
+            type: 'object',
+            nullable: true,
+            description:
+              'La propuesta tal como se creó el borrador: los siete textos, las comidas con sus opciones e ' +
+              'ítems, y el conteo de los hallazgos iniciales. Es la línea base de `modification` (DA-62). ' +
+              '`null` en un plan generado antes de T72.',
+          },
+          generatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      modification: {
+        type: 'object',
+        nullable: true,
+        description:
+          'Lo que cambió el profesional antes de aprobar (RF-41, DA-62), registrado en la aprobación. `null` ' +
+          'mientras el plan es un borrador. Cada ítem de la línea base se conservó, se quitó o se reemplazó ' +
+          '(un quitado y un agregado en la misma opción); los ítems se comparan por lo que referencian.',
+        properties: {
+          baseline: {
+            type: 'string',
+            enum: ['ai_generation', 'previous_plan', 'unavailable'],
+            description:
+              'Contra qué se comparó: la propuesta de la generación, el plan de origen de una copia (RF-42), o ' +
+              'nada (`unavailable`, un plan generado antes de T72: los conteos y el detalle son `null`).',
+          },
+          aiGenerationId: { type: 'string', format: 'uuid', nullable: true },
+          baselineItemCount: { type: 'integer', nullable: true, example: 32 },
+          keptItemCount: { type: 'integer', nullable: true, example: 28 },
+          addedItemCount: { type: 'integer', nullable: true, example: 1 },
+          removedItemCount: { type: 'integer', nullable: true, example: 1 },
+          replacedItemCount: { type: 'integer', nullable: true, example: 3 },
+          modifiedItemRatio: {
+            type: 'number',
+            nullable: true,
+            example: 0.125,
+            description:
+              'Proporción de ítems de la línea base que no llegaron igual a la aprobación: (quitados + ' +
+              'reemplazados) / línea base. Los agregados se cuentan aparte.',
+          },
+          editedTextFields: {
+            type: 'array',
+            items: { type: 'string' },
+            example: ['introduction'],
+            description: 'Los textos del plan que cambiaron (sin contar espacios en los extremos).',
+          },
+          removedCitationCount: { type: 'integer', example: 0, description: 'Citas que el profesional quitó (T50).' },
+          findings: {
+            type: 'object',
+            description: 'Hallazgos de la línea base (`null` sin línea base) y de la aprobación.',
+            properties: {
+              baseline: { allOf: [{ $ref: '#/components/schemas/PlanFindingCounts' }], nullable: true },
+              approved: { $ref: '#/components/schemas/PlanFindingCounts' },
+            },
+          },
+          summary: {
+            type: 'object',
+            nullable: true,
+            description: 'Detalle por comida, solo de las comidas con algún cambio.',
+            properties: {
+              meals: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    mealType: { type: 'string', enum: MEAL_TYPE_ENUM },
+                    status: { type: 'string', enum: ['kept', 'added', 'removed'] },
+                    instructionsEdited: { type: 'boolean' },
+                    optionsAdded: { type: 'integer' },
+                    optionsRemoved: { type: 'integer' },
+                    optionDescriptionsEdited: { type: 'integer' },
+                    added: { type: 'array', items: { $ref: '#/components/schemas/PlanModificationItem' } },
+                    removed: { type: 'array', items: { $ref: '#/components/schemas/PlanModificationItem' } },
+                    replaced: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          from: { $ref: '#/components/schemas/PlanModificationItem' },
+                          to: { $ref: '#/components/schemas/PlanModificationItem' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          recordedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  },
+
   IaHealth: {
     type: 'object',
     properties: {

@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { FindingSeverity, OptionItemType, PlanStatus } = require('@prisma/client');
+const { FindingSeverity, OptionItemType, PlanModificationBaseline, PlanStatus } = require('@prisma/client');
 const planRepository = require('../repositories/plan.repository');
 const patientRepository = require('../repositories/patient.repository');
 const planValidationService = require('./planValidation.service');
@@ -9,6 +9,7 @@ const { PLAN_NOT_FOUND_MESSAGE } = require('./planValidation.service');
 const { categoriesOf } = require('../domain/reglas/catalogIndex');
 const { MEAL_LABELS } = require('../domain/reglas/mealLabels');
 const { RESTRICTION_CONDITION_TYPES, isMissingClinicalData } = require('../utils/missingClinicalData');
+const { PLAN_TEXT_FIELDS, planSnapshot, planModification } = require('../domain/trazabilidad/planModifications');
 
 const FOOD_NOT_FOUND_MESSAGE = 'el alimento no existe';
 const FOOD_INACTIVE_MESSAGE = 'el alimento está dado de baja';
@@ -21,17 +22,6 @@ const PLAN_NOT_APPROVED_MESSAGE = 'Solo se crea un plan nuevo a partir de uno ap
 const PLAN_CHANGED_MESSAGE = 'El plan cambió mientras se aprobaba. Revisalo y volvé a aprobarlo.';
 const MISSING_CLINICAL_DATA_MESSAGE =
   'El paciente no tiene patologías, alergias, intolerancias ni medicación registradas. Confirmalo para aprobar el plan.';
-
-// Los siete textos del plan, que una copia lleva tal cual.
-const PLAN_TEXT_FIELDS = [
-  'situationalDiagnosis',
-  'introduction',
-  'objectives',
-  'generalRecommendations',
-  'contextualRecommendations',
-  'clinicalRecommendations',
-  'thematicRecommendations',
-];
 
 // Como los ingredientes de una receta: el error va en el campo de la lista
 // (meals), con la ubicación del ítem en el mensaje.
@@ -95,10 +85,10 @@ function previousReferences(plan) {
   };
 }
 
-// Planes alimentarios de un paciente (RF-34, RF-40, RF-46) y su ciclo de vida
+// Planes alimentarios de un paciente (RF-34, RF-40, RF-46), su ciclo de vida
 // (T63): aprobación, inmutabilidad y planes nuevos a partir de otro (RF-42,
-// RF-44, RF-45, RF-48, RF-53). Un plan ajeno o de otro paciente da el mismo 404
-// que uno inexistente (RNF-05).
+// RF-44, RF-45, RF-48, RF-53), y su traza (RF-41, T72). Un plan ajeno o de
+// otro paciente da el mismo 404 que uno inexistente (RNF-05).
 function createPlanService({ planRepository: plans, patientRepository: patients, planValidationService: validation }) {
   // El ítem como se guarda: la referencia que manda el cliente más la copia del
   // catálogo (DA-16), que arma el backend. El catálogo es el de entrada del motor:
@@ -199,6 +189,36 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
     return missing;
   }
 
+  // Lo que cambió el profesional antes de aprobar (RF-41, T72, DA-62): el plan
+  // que se aprueba, con los hallazgos de la aprobación, contra la propuesta de
+  // su generación o, si es una copia, contra su plan de origen (RF-42). Un plan
+  // generado antes de que se guardara la propuesta queda sin línea base.
+  async function modificationFor(plan, patientId, nutritionistId, findings) {
+    const source = await plans.findModificationBaseline(plan.id, patientId, nutritionistId);
+    if (!source) throw new AppError(404, PLAN_NOT_FOUND_MESSAGE);
+    const approved = planSnapshot(plan, findings);
+    const { aiGeneration, previousPlan, removedCitationCount } = source;
+
+    if (aiGeneration?.proposal) {
+      return planModification({
+        baseline: aiGeneration.proposal,
+        baselineType: PlanModificationBaseline.ai_generation,
+        aiGenerationId: aiGeneration.id,
+        approved,
+        removedCitationCount,
+      });
+    }
+    if (previousPlan) {
+      return planModification({
+        baseline: planSnapshot(previousPlan),
+        baselineType: PlanModificationBaseline.previous_plan,
+        approved,
+        removedCitationCount,
+      });
+    }
+    return planModification({ baseline: null, approved, removedCitationCount });
+  }
+
   return {
     async list(patientId, nutritionistId) {
       if (!(await patients.findByIdForNutritionist(patientId, nutritionistId))) {
@@ -239,7 +259,8 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
     // condiciones vigentes del paciente: con un bloqueo, guarda los hallazgos
     // recién calculados (el editor muestra el motivo) y responde 409. Las
     // advertencias no impiden aprobar. Los hallazgos de la aprobación quedan
-    // con el plan aprobado.
+    // con el plan aprobado, y el registro de las modificaciones del profesional
+    // (RF-41, T72) se escribe en la misma transacción.
     async approve(patientId, planId, nutritionistId, { confirmMissingClinicalData } = {}) {
       const plan = await findOwnPlan(patientId, planId, nutritionistId);
       if (plan.status === PlanStatus.approved) throw planApprovedError();
@@ -251,17 +272,27 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
         throw blockingFindingsError(blockingCount);
       }
       const missingDataConfirmed = await assertClinicalDataConfirmed(patientId, nutritionistId, confirmMissingClinicalData);
+      const modification = await modificationFor(plan, patientId, nutritionistId, findings);
 
       const approved = await plans.approve(planId, patientId, nutritionistId, {
         findings,
         expectedUpdatedAt: plan.updatedAt,
         missingDataConfirmed,
+        modification,
       });
       if (!approved) {
         throw (await notWritable(patientId, planId, nutritionistId)) ??
           new AppError(409, PLAN_CHANGED_MESSAGE, { code: 'PLAN_CHANGED' });
       }
       return approved;
+    },
+
+    // La traza del plan (RF-41, RNF-11): su generación y el registro de las
+    // modificaciones del profesional, que existe desde la aprobación (T72).
+    async trace(patientId, planId, nutritionistId) {
+      const trace = await plans.findTraceForPatient(planId, patientId, nutritionistId);
+      if (!trace) throw new AppError(404, PLAN_NOT_FOUND_MESSAGE);
+      return trace;
     },
 
     // Plan nuevo a partir de uno aprobado (RF-42, DA-61): un borrador
@@ -275,6 +306,7 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
       if (source.status !== PlanStatus.approved) throw planNotApprovedError();
       const meals = copiedMeals(source);
       const findings = validation.computeFindings({ meals }, await validation.loadInputs(patientId, nutritionistId));
+      // Los siete textos del plan, tal cual.
       const fields = Object.fromEntries(PLAN_TEXT_FIELDS.map((field) => [field, source[field]]));
 
       return plans.createCopy(nutritionistId, { patientId, previousPlanId: source.id, fields, meals, findings });
