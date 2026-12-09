@@ -129,6 +129,8 @@ const FOODS = [
   { name: 'Yogur bebible', group: 'Leches y yogures', categories: ['protein'] },
   { name: 'Yogur griego', group: 'Leches y yogures', categories: ['protein'] },
   { name: 'Queso fresco', group: 'Quesos', categories: ['protein'] },
+  // T51: la versión descremada, para las recetas que preferían descremados (GAPA p. 27).
+  { name: 'Queso fresco descremado', group: 'Quesos', categories: ['protein'] },
   { name: 'Queso untable', group: 'Quesos', categories: ['protein'] },
   { name: 'Queso untable descremado', group: 'Quesos', categories: ['protein'] },
   { name: 'Ricota', group: 'Quesos', categories: ['protein'] },

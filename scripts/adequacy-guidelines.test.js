@@ -1,4 +1,5 @@
-const { indexCatalog } = require('../src/domain/reglas/catalogIndex');
+const { indexCatalog, categoriesOf } = require('../src/domain/reglas/catalogIndex');
+const { compileComponents } = require('../src/domain/pautas/componentes');
 const { GUIDELINE_IDS, createGuidelineEvaluator, sumGuidelines, goalCategoryFor } = require('./adequacy-guidelines');
 const { FOOD_GROUPS, FOODS } = require('./seed-data/catalogs');
 
@@ -51,9 +52,62 @@ describe('adequacy-guidelines — pautas de adecuación de T57 (T58)', () => {
     expect(() => createGuidelineEvaluator(CATALOG)).not.toThrow();
   });
 
+  it('integral (CM-04) y descremado (CM-05) son reglas que, sobre el catálogo del seed, dan las listas del documento', () => {
+    const { foodIs } = compileComponents(GROUPS, categoriesOf);
+    const names = (key) => SEED_FOODS.filter((food) => foodIs(food, key)).map(({ name }) => name).sort();
+    expect(names('whole_grain')).toEqual(
+      [
+        'Pan integral',
+        'Pan lactal integral',
+        'Pan de salvado',
+        'Harina integral',
+        'Fideos integrales',
+        'Arroz integral',
+        'Avena arrollada',
+        'Avena sin TACC',
+        'Trigo burgol',
+        'Quinoa',
+        'Amaranto',
+        'Galletitas integrales',
+        'Galletitas de salvado',
+      ].sort(),
+    );
+    expect(names('low_fat_dairy')).toEqual(
+      [
+        'Leche descremada',
+        'Leche parcialmente descremada',
+        'Yogur descremado',
+        'Queso untable descremado',
+        'Queso fresco descremado',
+        'Ricota',
+        'Ricota descremada',
+      ].sort(),
+    );
+  });
+
   it('falla si una pauta nombra algo que no está en el catálogo, en vez de medir 0 % sin avisar', () => {
     const catalog = indexCatalog({ foods: SEED_FOODS.filter(({ name }) => name !== 'Limón'), groups: GROUPS, recipes: [] });
     expect(() => createGuidelineEvaluator(catalog)).toThrow(/alimento Limón/);
+  });
+
+  it('un alimento propio cuenta como integral por la regla (CM-04): un cereal con fibra, sea de la cuenta que sea', () => {
+    // El catálogo común no los tiene, y el evaluador se arma igual (ver arriba).
+    const ownFood = (name, categories) => ({
+      id: name,
+      name,
+      foodGroupId: 'Galletitas y cereales de desayuno',
+      active: true,
+      categories: categories.map((category) => ({ category })),
+    });
+    const withFiber = ownFood('Galletas de centeno integral', ['carbohydrate', 'fiber']);
+    const withoutFiber = ownFood('Galletas de arroz inflado', ['carbohydrate']);
+    const catalog = indexCatalog({ foods: [...SEED_FOODS, withFiber, withoutFiber], groups: GROUPS, recipes: [] });
+    const item = ({ id, name }) => ({ id: `item ${id}`, type: 'food', foodId: id, foodName: name });
+    const results = createGuidelineEvaluator(catalog).evaluate(
+      plan({ breakfast: [[item(withFiber), food('Leche descremada')], [item(withoutFiber), food('Yogur descremado')]] }),
+    );
+
+    expect(results['PA-GEN-07'].indicators.integrales).toEqual(share(1, 2));
   });
 
   it('aplica las GEN a todos, las de patología por la condición (CM-07) y las OBE por "bajar de peso" (CM-08)', () => {
@@ -184,6 +238,41 @@ describe('adequacy-guidelines — pautas de adecuación de T57 (T58)', () => {
     // La receta bloqueada y el fiambre están en el plan: cuentan para el consumo opcional.
     expect(results['PA-OBE-07']).toMatchObject({ main: no, indicators: { 'con consumo opcional': share(2, 6) } });
     expect(results['PA-OBE-03']).toEqual({ level: 'plan', sameAs: ['PA-GEN-01'] });
+  });
+
+  it('mide en cada aspecto la opción saludable frente a la que conviene limitar (GAPA, T51)', () => {
+    const toast = recipe('Tostadas con dulce de leche');
+    const results = evaluator.evaluate(
+      plan({
+        breakfast: [[food('Leche descremada'), food('Pan francés'), food('Manteca')], [toast], [food('Té'), food('Azúcar')]],
+        lunch: [
+          [food('Carne vacuna magra'), food('Lechuga'), food('Aceite de oliva'), food('Orégano'), food('Queso fresco')],
+          [food('Asado'), food('Mayonesa'), food('Sal fina'), food('Queso de máquina')],
+        ],
+        afternoon_snack: [[food('Galletitas dulces simples'), food('Queso rallado'), food('Nueces')]],
+        dinner: [[food('Salame'), food('Palta'), food('Sal con bajo contenido de sodio'), group('Quesos')]],
+      }),
+      { blockingItemIds: new Set([toast.id]) },
+    );
+    // Grasas: Aceite de oliva, Nueces y Palta frente a Manteca y Mayonesa.
+    expect(results['PA-GEN-12'].indicators).toEqual({ 'grasas saludables': share(3, 5) });
+    // El Salame es de Fiambres y embutidos, no de Carnes.
+    expect(results['PA-GEN-13'].indicators).toEqual({ 'cortes magros': share(1, 2) });
+    // Queso rallado y el ítem de grupo quedan sin determinar.
+    expect(results['PA-GEN-14'].indicators).toEqual({ 'quesos blandos': share(1, 2) });
+    // La receta bloqueada está en el plan: cuenta. El fiambre va en el sodio.
+    expect(results['PA-GEN-15'].indicators).toEqual({
+      'con consumo opcional': share(5, 7),
+      'grasas sólidas o mayonesa': share(2, 7),
+      'azúcar y dulces': share(2, 7),
+      'galletitas dulces y pastelería': share(1, 7),
+    });
+    // La sal con bajo contenido de sodio no es fuente ni condimento.
+    expect(results['PA-GEN-16'].indicators).toEqual({
+      'con fuentes de sodio': share(2, 7),
+      'almuerzo y cena con condimentos': share(1, 3),
+    });
+    expect(results['PA-GEN-15'].main).toBeUndefined();
   });
 
   it('suma los resultados de varias propuestas por pauta e indicador', () => {

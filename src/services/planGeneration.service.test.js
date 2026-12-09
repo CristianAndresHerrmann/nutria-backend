@@ -90,6 +90,7 @@ const RETRIEVAL = {
       organization: 'Organismo ficticio',
       year: 2020,
       page: 12,
+      section: 'Consejos prácticos',
       url: 'https://example.org/guia.pdf',
       score: 0.9,
       sentences: ['Primera oración.', 'Segunda oración.'],

@@ -16,7 +16,14 @@ const {
   categoryShares,
   findingsByType,
 } = require('./proposal-metrics');
-const { GUIDELINE_IDS, createGuidelineEvaluator, sumGuidelines, goalCategoryFor } = require('./adequacy-guidelines');
+const {
+  GUIDELINE_IDS,
+  GUIDELINE_SOURCES,
+  createGuidelineEvaluator,
+  sumGuidelines,
+  goalCategoryFor,
+  fromGuidelineSource,
+} = require('./adequacy-guidelines');
 
 // Medición de la generación del plan (T41; Tabla 7 del IA2, riesgos 4, 10 y 17).
 // Corre N generaciones por caso clínico del seed contra el stack levantado, en
@@ -41,6 +48,14 @@ const { GUIDELINE_IDS, createGuidelineEvaluator, sumGuidelines, goalCategoryFor 
 //   solo como dato, DA-50), categorías por comida y
 //   cumplimiento de las pautas de adecuación (T57). Ver proposal-metrics.js y
 //   adequacy-guidelines.js.
+// - Con RAG (T51, DA-55): el estado y la duración de la recuperación, los
+//   fragmentos que llegaron, las citas del plan con los dos textos que pueden
+//   citar, y si una salida inválida se rechazó por sus citas. Una generación con
+//   la recuperación unavailable cuenta como falla de la corrida (DA-55, punto 5).
+//   Por pauta, si llegó un fragmento de su página, si se citó y si el menú la
+//   cumple cuando llegó y cuando no (diagnóstico por etapa).
+// Con --from se vuelve a resumir una corrida guardada, sin generar: sirve para
+// compararla después con otra (--compare).
 // Con --goal (repetible) y un solo caso, corre el experimento de objetivo:
 // cambia el objetivo del paciente antes de cada generación y lo restaura al final.
 // Escribe el resultado en JSON (repo raíz, docs/mediciones-de-generacion/) e
@@ -153,6 +168,24 @@ function wilson(count, total, z = 1.96) {
   return { low: Math.max(0, center - margin), high: Math.min(1, center + margin) };
 }
 
+// Intervalo al 95 % de la diferencia entre dos proporciones (actual − anterior),
+// por el método de Newcombe (híbrido de Wilson). Es el intervalo de la diferencia
+// sumada sobre todos los casos que pide T51: si no contiene el cero, la diferencia
+// no se explica por el ruido de las dos muestras. Es menos exigente que la marca
+// de DA-44 (los dos intervalos no se solapan), que se sigue informando.
+function newcombe(previous, current) {
+  const a = wilson(previous.num, previous.den);
+  const b = wilson(current.num, current.den);
+  if (!a || !b) return null;
+  const p1 = previous.num / previous.den;
+  const p2 = current.num / current.den;
+  const difference = p2 - p1;
+  return {
+    low: difference - Math.sqrt((p2 - b.low) ** 2 + (a.high - p1) ** 2),
+    high: difference + Math.sqrt((b.high - p2) ** 2 + (p1 - a.low) ** 2),
+  };
+}
+
 // Le agrega el intervalo a cada indicador { num, den } de las pautas sumadas.
 function withIntervals(guidelines) {
   const annotate = (value) => value && { ...value, interval: wilson(value.num, value.den) };
@@ -208,14 +241,172 @@ function summarizeEvaluations(evaluations) {
   };
 }
 
+// La recuperación de la traza (ai_generation.retrieval, T50), sin el texto de los
+// fragmentos: de cada uno queda su código, documento, página y similitud. null si
+// la generación no la tiene (un servicio anterior a T49).
+function retrievalOf(trace) {
+  const retrieval = trace?.retrieval;
+  if (!retrieval) return null;
+  return {
+    status: retrieval.status,
+    reason: retrieval.reason ?? null,
+    durationMs: retrieval.duration_ms ?? null,
+    corpusVersion: retrieval.corpus_version ?? null,
+    queryVersion: retrieval.query_version ?? null,
+    fragments: (retrieval.fragments ?? []).map(({ code, document_id: documentId, page, section, score }) => ({
+      code,
+      documentId,
+      page,
+      section: section ?? null,
+      score,
+    })),
+  };
+}
+
+// Las citas del plan, de plan_citation (T50), con el texto citado: la revisión
+// de fidelidad (riesgo 18) compara cada una con el texto que la cita. Se leen de
+// la base y no de la API, que no expone el fragmento ni el documento (DA-55).
+function citationsOf(rows) {
+  return (rows ?? []).map(({ field, fragmentCode, documentId, page, sentenceNumbers, sentences }) => ({
+    field,
+    fragmentCode,
+    documentId,
+    page,
+    sentenceNumbers,
+    sentences,
+  }));
+}
+
+// Textos de la IA con una marca de cita: entre corchetes ("[citation]", "[F3]",
+// también con los de ancho completo, "【citation】"), o el token interno de citas
+// del proveedor, que viene entre caracteres de uso privado (U+E200…). La v10
+// pide citar solo en el campo citations, sin notas en los textos (regla 6), y lo
+// que queda en el texto llega al plan del paciente.
+const MARKER = /[[【][^\]】]*[\]】]|[\uE200-\uE2FF]/u;
+function textsWithMarkers(plan) {
+  return AI_TEXT_FIELDS.filter((field) => MARKER.test(plan[field] ?? '')).length;
+}
+
+// Por qué se rechazó una salida inválida que llegó con la respuesta cruda: por
+// sus citas (DA-55, punto 2) u otra cosa. Repite el control de existencia de
+// nutria-ia (_citation_violations): citas sin fragmentos recuperados, un código de
+// fragmento que no se envió o una oración que no existe. retrieval es el de la
+// traza, con las oraciones de cada fragmento.
+function invalidOutputCause(rawResponse, retrieval) {
+  let proposal;
+  try {
+    proposal = JSON.parse(rawResponse);
+  } catch {
+    return 'unparseable';
+  }
+  const citations = Array.isArray(proposal?.citations) ? proposal.citations : [];
+  const fragments = new Map((retrieval?.fragments ?? []).map((fragment) => [fragment.code, fragment]));
+  const invalid = citations.some((citation) => {
+    const fragment = fragments.get(citation?.fragment_code);
+    if (!fragment) return true;
+    const sentences = Array.isArray(citation.sentences) ? citation.sentences : [];
+    return sentences.some((number) => !Number.isInteger(number) || number < 1 || number > fragment.sentences.length);
+  });
+  return invalid ? 'citations' : 'other';
+}
+
+// Diagnóstico por etapa de cada pauta aplicada que tiene página en el corpus:
+// si llegó un fragmento de esa página y si alguna cita la usó.
+function guidelineStages(evaluation, retrieval, citations) {
+  if (!evaluation || !retrieval) return null;
+  const stages = {};
+  for (const id of Object.keys(evaluation.guidelines)) {
+    if (!GUIDELINE_SOURCES[id] || evaluation.guidelines[id].sameAs) continue;
+    stages[id] = {
+      retrieved: fromGuidelineSource(id, retrieval.fragments),
+      cited: fromGuidelineSource(id, citations ?? []),
+    };
+  }
+  return stages;
+}
+
+// Una generación con la recuperación unavailable no es una propuesta válida de
+// la corrida, aunque la API la haya guardado (DA-55, punto 5).
+const succeeded = ({ status, retrieval }) => status === 201 && retrieval?.status !== 'unavailable';
+const failureKey = ({ status, reason, retrieval, failureCause }) => {
+  if (status === 201 && retrieval?.status === 'unavailable') return `retrieval_unavailable_${retrieval.reason ?? 'sin_motivo'}`;
+  if (reason === 'invalid_output' && failureCause) return `invalid_output_${failureCause}`;
+  return reason ?? `http_${status}`;
+};
+
+// Media con un decimal (stats redondea a entero, que sirve para ms y tokens).
+function meanOf(values) {
+  return values.length === 0 ? null : Math.round((sum(values) / values.length) * 10) / 10;
+}
+
+// Lo propio del RAG: null en una corrida sin recuperación en ninguna traza.
+function summarizeRag(generations, valid) {
+  const traced = generations.filter(({ retrieval }) => retrieval);
+  if (traced.length === 0) return null;
+  const statuses = {};
+  for (const { retrieval } of traced) statuses[retrieval.status] = (statuses[retrieval.status] ?? 0) + 1;
+  const unavailable = traced.filter(({ retrieval }) => retrieval.status === 'unavailable').length;
+  const citationRejected = generations.filter(({ failureCause }) => failureCause === 'citations').length;
+  const citationCounts = valid.map(({ citations }) => (citations ?? []).length);
+  const byField = {};
+  for (const { citations } of valid) for (const { field } of citations ?? []) byField[field] = (byField[field] ?? 0) + 1;
+  return {
+    traced: traced.length,
+    statuses,
+    unavailable,
+    unavailableRate: ratio(unavailable, generations.length),
+    retrievalMs: stats(traced.map(({ retrieval }) => retrieval.durationMs)),
+    fragments: meanOf(traced.map(({ retrieval }) => retrieval.fragments.length)),
+    citationRejected,
+    citationRejectedRate: ratio(citationRejected, generations.length),
+    citationRejectedInterval: wilson(citationRejected, generations.length),
+    withCitations: citationCounts.filter((count) => count > 0).length,
+    citations: meanOf(citationCounts),
+    citationsByField: byField,
+    withTextMarkers: valid.filter(({ textMarkers }) => textMarkers > 0).length,
+  };
+}
+
+// Por pauta: en cuántas propuestas válidas llegó su fragmento y en cuántas se
+// citó, y su cumplimiento sumado por separado cuando llegó y cuando no.
+function summarizeStages(valid) {
+  const rows = valid.filter(({ stages, evaluation }) => stages && evaluation);
+  if (rows.length === 0) return null;
+  const totals = {};
+  const buckets = {};
+  for (const { stages, evaluation } of rows) {
+    for (const [id, { retrieved, cited }] of Object.entries(stages)) {
+      const total = (totals[id] ??= { proposals: 0, retrieved: 0, cited: 0 });
+      total.proposals += 1;
+      if (retrieved) total.retrieved += 1;
+      if (cited) total.cited += 1;
+      ((buckets[id] ??= { whenRetrieved: [], whenMissing: [] })[retrieved ? 'whenRetrieved' : 'whenMissing']).push({
+        [id]: evaluation.guidelines[id],
+      });
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(totals).map(([id, total]) => [
+      id,
+      {
+        ...total,
+        whenRetrieved: sumGuidelines(buckets[id].whenRetrieved)[id] ?? null,
+        whenMissing: sumGuidelines(buckets[id].whenMissing)[id] ?? null,
+      },
+    ]),
+  );
+}
+
 // Los tiempos son los de las generaciones válidas: la meta mide hasta la
 // propuesta validada. Las fallas se cuentan por su reason. Los tokens y el
 // costo suman también las fallas con traza, porque el proveedor las cobra.
 function summarize(generations) {
-  const valid = generations.filter(({ status }) => status === 201);
+  const valid = generations.filter(succeeded);
   const failures = {};
-  for (const { status, reason } of generations) {
-    if (status !== 201) failures[reason ?? `http_${status}`] = (failures[reason ?? `http_${status}`] ?? 0) + 1;
+  for (const generation of generations) {
+    if (succeeded(generation)) continue;
+    const key = failureKey(generation);
+    failures[key] = (failures[key] ?? 0) + 1;
   }
   const noBlocking = valid.filter(({ validationResult }) => validationResult !== 'blocking').length;
   const traced = generations.filter(({ inputTokens }) => inputTokens != null);
@@ -249,6 +440,8 @@ function summarize(generations) {
       candidates: stats(audits.map(({ candidates }) => candidates)),
       proposed: proposed.length,
       own: proposed.filter(({ own }) => own).length,
+      // Ítems de alimentos propios de la cuenta; 0 en las corridas anteriores a T51.
+      ownFoods: audits.flatMap((audit) => audit.ownFoods ?? []).length,
       control: proposed.filter(({ control }) => control).length,
       notOffered: proposed.filter(({ offered }) => !offered).length,
       wrongMeal: proposed.filter(({ offered, mealMatches }) => offered && !mealMatches).length,
@@ -256,6 +449,8 @@ function summarize(generations) {
     cost: { total: costs.length > 0 ? sum(costs) : null, perAttempt: costs.length > 0 ? sum(costs) / costs.length : null },
     findings: findingsByType(valid.flatMap(({ findings }) => findings ?? [])),
     evaluation: summarizeEvaluations(valid.map(({ evaluation }) => evaluation).filter(Boolean)),
+    rag: summarizeRag(generations, valid),
+    stages: summarizeStages(valid),
     goals: {
       p95UnderTimeGoal: totalMs.p95 == null ? null : totalMs.p95 <= TIME_GOAL_MS,
       noBlockingAtLeastGoal:
@@ -330,9 +525,14 @@ function compactProposal(plan) {
 }
 
 // Las recetas de la propuesta frente a las candidatas que recibió la IA, tal como
-// se guardaron en la traza. ownNames son los nombres de las recetas propias de la
-// cuenta: la propuesta no lo informa.
-function auditRecipes(plan, contextSent, { ownNames = new Set(), controlNames = CONTROL_RECIPE_NAMES } = {}) {
+// se guardaron en la traza. ownNames y ownFoods son los nombres de las recetas y los
+// alimentos propios de la cuenta: la propuesta no lo informa. De los alimentos se
+// cuentan los ítems directos; los que van dentro de una receta propia ya cuentan en ella.
+function auditRecipes(
+  plan,
+  contextSent,
+  { ownNames = new Set(), ownFoods = new Set(), controlNames = CONTROL_RECIPE_NAMES } = {},
+) {
   const candidates = new Map((contextSent?.candidate_recipes ?? []).map((recipe) => [recipe.name, recipe]));
   const proposed = plan.meals.flatMap(({ mealType, options }) =>
     options.flatMap(({ items }) =>
@@ -348,7 +548,12 @@ function auditRecipes(plan, contextSent, { ownNames = new Set(), controlNames = 
         })),
     ),
   );
-  return { candidates: candidates.size, proposed };
+  const ownFoodItems = plan.meals.flatMap(({ options }) =>
+    options.flatMap(({ items }) =>
+      items.filter(({ type, foodName }) => type === 'food' && ownFoods.has(foodName)).map(({ foodName }) => foodName),
+    ),
+  );
+  return { candidates: candidates.size, proposed, ownFoods: ownFoodItems };
 }
 
 // Como en los README de docs/: miles separados por espacio y coma decimal.
@@ -386,17 +591,19 @@ function markdownReport({ summary }) {
   }
   lines.push(
     '',
-    '| Caso | Candidatas (media) | Recetas propuestas | Propias | De control | Fuera de las candidatas | En otra comida |',
-    '|---|---|---|---|---|---|---|',
+    '| Caso | Candidatas (media) | Recetas propuestas | Propias | De control | Fuera de las candidatas | En otra comida | Alimentos propios (ítems) |',
+    '|---|---|---|---|---|---|---|---|',
   );
   const recipeRow = (label, { recipes }) =>
     `| ${label} | ${formatMs(recipes.candidates.mean)} | ${recipes.proposed} | ${recipes.own} | ${recipes.control} | ` +
-    `${recipes.notOffered} | ${recipes.wrongMeal} |`;
+    `${recipes.notOffered} | ${recipes.wrongMeal} | ${recipes.ownFoods ?? 0} |`;
   for (const [code, s] of Object.entries(summary.byCase)) lines.push(recipeRow(code, s));
   lines.push(recipeRow('**Global**', overall));
 
   const byCase = [...Object.entries(summary.byCase), ['**Global**', overall]];
+  if (overall.rag) lines.push('', ragTable(byCase));
   lines.push('', compositionTable(byCase), '', findingsTable(byCase), '', guidelinesTable(Object.entries(summary.byCase)));
+  if (overall.stages && overall.rag?.statuses.ok) lines.push('', stagesTable(overall.stages));
   if (summary.byPatientGoal) {
     const byGoal = Object.entries(summary.byPatientGoal);
     lines.push('', categoriesTable(byGoal), '', guidelinesTable(byGoal));
@@ -438,6 +645,60 @@ function findingsTable(columns) {
     lines.push(`| ${label} | ${cells.join(' | ')} |`);
   }
   return `Hallazgos por tipo (bloqueantes / advertencias):\n\n${lines.join('\n')}`;
+}
+
+const formatDecimal = (value) => (value == null ? '—' : String(value).replace('.', ','));
+const RETRIEVAL_STATUSES = ['ok', 'empty', 'disabled', 'unavailable'];
+
+// La recuperación y las citas (T51), por caso. "Rechazadas por citas" es sobre
+// los intentos; "Con citas", sobre las propuestas válidas.
+function ragTable(columns) {
+  const lines = [
+    `| Caso | ${RETRIEVAL_STATUSES.join(' | ')} | Recuperación P95 (ms) | Fragmentos (media) | Rechazadas por citas | Con citas | Citas (media) | Con marcas en el texto |`,
+    `|---|${RETRIEVAL_STATUSES.map(() => '---|').join('')}---|---|---|---|---|---|`,
+  ];
+  for (const [label, s] of columns) {
+    const { rag } = s;
+    if (!rag) {
+      lines.push(`| ${label} | ${RETRIEVAL_STATUSES.map(() => '—').join(' | ')} | — | — | — | — | — | — |`);
+      continue;
+    }
+    lines.push(
+      `| ${label} | ${RETRIEVAL_STATUSES.map((status) => rag.statuses[status] ?? 0).join(' | ')} | ` +
+        `${formatMs(rag.retrievalMs.p95)} | ${formatDecimal(rag.fragments)} | ` +
+        `${rag.citationRejected} ${formatInterval(rag.citationRejectedInterval)} | ` +
+        `${formatShare(rag.withCitations, s.valid)} | ${formatDecimal(rag.citations)} | ${rag.withTextMarkers} |`,
+    );
+  }
+  return lines.join('\n');
+}
+
+// Diagnóstico por etapa (T51), sumado sobre los casos a los que se aplica cada
+// pauta: recuperación (¿llegó un fragmento de su página?), uso (¿el menú la
+// cumple más cuando llegó?) y cita. La fidelidad de las citas se revisa a mano.
+// Una pauta sin indicador principal muestra sus indicadores.
+function stagesTable(stages) {
+  const lines = [
+    '| Pauta | Propuestas | Llegó su fragmento | Se citó | Cumple cuando llegó | Cumple cuando no llegó |',
+    '|---|---|---|---|---|---|',
+  ];
+  const cell = (value) => (value && value.den > 0 ? `${formatShare(value.num, value.den)} (${value.num}/${value.den})` : '—');
+  for (const id of GUIDELINE_IDS) {
+    const stage = stages[id];
+    if (!stage) continue;
+    const head = `${formatShare(stage.retrieved, stage.proposals)} | ${formatShare(stage.cited, stage.proposals)}`;
+    const reference = stage.whenRetrieved ?? stage.whenMissing;
+    if (reference?.main) {
+      lines.push(`| ${id} | ${stage.proposals} | ${head} | ${cell(stage.whenRetrieved?.main)} | ${cell(stage.whenMissing?.main)} |`);
+    }
+    for (const name of Object.keys({ ...stage.whenRetrieved?.indicators, ...stage.whenMissing?.indicators })) {
+      lines.push(
+        `| ${id} · ${name} | ${stage.proposals} | ${head} | ${cell(stage.whenRetrieved?.indicators?.[name])} | ` +
+          `${cell(stage.whenMissing?.indicators?.[name])} |`,
+      );
+    }
+  }
+  return `Diagnóstico por etapa (propuestas válidas, todos los casos):\n\n${lines.join('\n')}`;
 }
 
 // Pautas de adecuación (T57) en filas y casos u objetivos en columnas. Una pauta
@@ -483,6 +744,15 @@ function comparableRates(summary) {
     { label: 'Recetas sin el equipamiento', value: rate(feasible.equipment, feasible.recipeItems) },
     { label: 'Recetas que superan los minutos del paciente (dato)', value: rate(feasible.time, feasible.recipeItems) },
   ];
+  // Las del RAG (T51). Una corrida sin recuperación no las tiene y queda "—".
+  if (summary.rag) {
+    rows.push(
+      { label: 'Recuperación unavailable (sobre intentos)', value: rate(summary.rag.unavailable, summary.attempts) },
+      { label: 'Rechazadas por citas inválidas (sobre intentos)', value: rate(summary.rag.citationRejected, summary.attempts) },
+      { label: 'Propuestas con citas', value: rate(summary.rag.withCitations, summary.valid) },
+      { label: 'Propuestas con marcas de cita en el texto', value: rate(summary.rag.withTextMarkers, summary.valid) },
+    );
+  }
   for (const id of GUIDELINE_IDS) {
     const guideline = evaluation.guidelines[id];
     if (!guideline || guideline.sameAs) continue;
@@ -502,6 +772,8 @@ function beyondNoise(previous, current) {
 
 const formatPoints = (difference) =>
   `${difference > 0 ? '+' : ''}${String(Math.round(difference * 1000) / 10).replace('.', ',')} pp`;
+const formatDifferenceInterval = (interval) =>
+  interval ? `${formatPoints(interval.low).replace(' pp', '')} a ${formatPoints(interval.high)}` : '—';
 
 // Comparación con la corrida anterior (T58: cada cambio se mide solo, contra la
 // anterior). Se recalculan los dos resúmenes sobre los casos que tienen en común,
@@ -520,8 +792,9 @@ function compareRuns(previousRun, currentRun) {
   const compareRow = (label, before, after) => {
     const comparable = before?.den > 0 && after?.den > 0;
     const difference = comparable ? formatPoints(after.num / after.den - before.num / before.den) : '—';
+    const interval = comparable ? formatDifferenceInterval(newcombe(before, after)) : '—';
     const noise = comparable ? (beyondNoise(before, after) ? 'Sí' : 'No') : '—';
-    return `| ${label} | ${cell(before)} | ${cell(after)} | ${difference} | ${noise} |`;
+    return `| ${label} | ${cell(before)} | ${cell(after)} | ${difference} | ${interval} | ${noise} |`;
   };
 
   const before = rowsOf(previous.overall);
@@ -530,15 +803,20 @@ function compareRuns(previousRun, currentRun) {
   const lines = [
     `Comparación con ${previousRun.meta?.label ?? previousRun.meta?.startedAt ?? 'la corrida anterior'}, sobre los casos en común (${[...commonCodes].join(', ')}):`,
     '',
-    '| Indicador | Anterior | Actual | Diferencia | Supera el ruido |',
-    '|---|---|---|---|---|',
+    '| Indicador | Anterior | Actual | Diferencia | IC 95 % de la diferencia | Supera el ruido |',
+    '|---|---|---|---|---|---|',
     ...labels.map((label) => compareRow(label, before.get(label), after.get(label))),
+    '',
+    'IC de la diferencia: Newcombe, sobre todos los casos en común. "Supera el ruido": los intervalos de Wilson de las dos corridas no se solapan (DA-44).',
     '',
     '| Informativo | Anterior | Actual |',
     '|---|---|---|',
     `| Tokens de entrada (media) | ${formatMs(previous.overall.inputTokens.mean)} | ${formatMs(current.overall.inputTokens.mean)} |`,
+    `| Tokens de salida (media) | ${formatMs(previous.overall.outputTokens.mean)} | ${formatMs(current.overall.outputTokens.mean)} |`,
     `| Costo por intento | ${formatCost(previous.overall.cost.perAttempt)} | ${formatCost(current.overall.cost.perAttempt)} |`,
     `| Total P95 (ms), depende del horario | ${formatMs(previous.overall.totalMs.p95)} | ${formatMs(current.overall.totalMs.p95)} |`,
+    `| Overhead P95 (ms), incluye la recuperación | ${formatMs(previous.overall.overheadMs.p95)} | ${formatMs(current.overall.overheadMs.p95)} |`,
+    `| Recuperación P95 (ms) | ${formatMs(previous.overall.rag?.retrievalMs.p95)} | ${formatMs(current.overall.rag?.retrievalMs.p95)} |`,
   ];
 
   const changes = [];
@@ -630,7 +908,7 @@ function assertNotRateLimited({ status, json }) {
 
 // patientGoal solo en el experimento de objetivo: el objetivo con el que se
 // generó, que main ya dejó cargado en el paciente.
-async function generateOnce(apiUrl, token, prisma, ownNames, clinicalCase, iteration, patientGoal = null) {
+async function generateOnce(apiUrl, token, prisma, own, clinicalCase, iteration, patientGoal = null) {
   const { code, patientId } = clinicalCase;
   const startedAt = new Date();
   const t0 = performance.now();
@@ -672,11 +950,25 @@ async function generateOnce(apiUrl, token, prisma, ownNames, clinicalCase, itera
       reasoningTokens: trace.reasoningTokens,
       cost: estimateCost(trace.model, trace.inputTokens, trace.outputTokens),
     });
+    const retrieval = retrievalOf(trace);
+    if (retrieval) row.retrieval = retrieval;
+    if (row.reason === 'invalid_output' && trace.rawResponse) {
+      row.failureCause = invalidOutputCause(trace.rawResponse, trace.retrieval);
+    }
   }
   if (status === 201) {
     row.findings = json.findings.map(({ severity, type, message }) => ({ severity, type, message }));
     row.proposal = compactProposal(json);
-    row.recipeAudit = auditRecipes(json, trace?.contextSent, { ownNames });
+    // Los dos textos que pueden citar, para la revisión de fidelidad (riesgo 18).
+    row.texts = {
+      situationalDiagnosis: json.situationalDiagnosis ?? null,
+      contextualRecommendations: json.contextualRecommendations ?? null,
+    };
+    row.citations = citationsOf(
+      await prisma.planCitation.findMany({ where: { planId: json.id, removedAt: null }, orderBy: { position: 'asc' } }),
+    );
+    row.textMarkers = textsWithMarkers(json);
+    row.recipeAudit = auditRecipes(json, trace?.contextSent, own);
     // Un error al evaluar no tira la corrida, que ya pagó la generación: queda
     // anotado y la propuesta no suma a la validez.
     try {
@@ -686,6 +978,8 @@ async function generateOnce(apiUrl, token, prisma, ownNames, clinicalCase, itera
     } catch (error) {
       row.evaluationError = error.message;
     }
+    const stages = guidelineStages(row.evaluation, row.retrieval, row.citations);
+    if (stages) row.stages = stages;
   }
   return row;
 }
@@ -701,8 +995,13 @@ function parseOptions(argv) {
       label: { type: 'string' },
       goal: { type: 'string', multiple: true },
       compare: { type: 'string' },
+      from: { type: 'string' },
     },
   });
+  if (values.from) {
+    if (!values.compare) throw new Error('--from necesita --compare: sin generar, solo sirve para comparar');
+    return { from: values.from, compare: values.compare, out: values.out };
+  }
   const iterations = Number(values.n);
   if (!Number.isInteger(iterations) || iterations < 1) throw new Error('--n tiene que ser un entero mayor que 0');
   const codes = values.cases ? values.cases.split(',').map((code) => code.trim()) : null;
@@ -723,10 +1022,16 @@ function parseOptions(argv) {
 }
 
 async function main() {
-  const { iterations, codes, out, note, label, goals, compare } = parseOptions(process.argv.slice(2));
+  const { iterations, codes, out, note, label, goals = [], compare, from } = parseOptions(process.argv.slice(2));
   // La corrida anterior se lee antes de gastar en el proveedor: un nombre mal
   // escrito corta acá. Un nombre suelto se busca en la carpeta de --out.
   const previousRun = compare ? readRun(compare, out) : null;
+  if (from) {
+    // Sin generar: la comparación de dos corridas guardadas (por ejemplo, contra
+    // una línea de base vieja). compareRuns resume las dos con las funciones de hoy.
+    console.log(compareRuns(previousRun, readRun(from, out)));
+    return;
+  }
   const apiUrl = process.env.MEASURE_API_URL || DEFAULT_API_URL;
   // Se importan acá para que los tests de las funciones puras no los carguen.
   const { SEED_PASSWORD } = require('./seed');
@@ -750,6 +1055,8 @@ async function main() {
     // de factibilidad (equipamiento y minutos por día, T62). Un nombre de las
     // pautas que no esté en el catálogo corta acá, antes de gastar en el proveedor.
     const nutritionist = await prisma.nutritionist.findUnique({ where: { email: CASES_ACCOUNT }, select: { id: true } });
+    const ownFoodRows = await prisma.food.findMany({ where: { nutritionistId: nutritionist.id }, select: { name: true } });
+    const own = { ownNames, ownFoods: new Set(ownFoodRows.map(({ name }) => name)) };
     for (const clinicalCase of cases) {
       const inputs = await planValidationService.loadInputs(clinicalCase.patientId, nutritionist.id);
       const catalog = indexCatalog(inputs.catalog);
@@ -773,7 +1080,9 @@ async function main() {
     const log = (row) =>
       console.log(
         `${row.caseCode}${row.patientGoal ? ` (${row.patientGoal})` : ''} #${row.iteration}: ` +
-          `${row.status}${row.reason ? ` ${row.reason}` : ''}, ` +
+          `${row.status}${row.reason ? ` ${row.reason}` : ''}${row.failureCause ? ` (${row.failureCause})` : ''}, ` +
+          `${row.retrieval ? `recuperación ${row.retrieval.status} ${row.retrieval.fragments.length} fragm., ` : ''}` +
+          `${row.citations ? `${row.citations.length} citas, ` : ''}` +
           `${formatMs(row.totalMs)} ms (proveedor ${formatMs(row.providerMs)} ms)` +
           `${row.validationResult ? `, ${row.validationResult}` : ''}${row.evaluationError ? `, sin evaluar: ${row.evaluationError}` : ''}`,
       );
@@ -790,7 +1099,7 @@ async function main() {
       for (let iteration = 1; iteration <= iterations; iteration += 1) {
         for (const goal of goals) {
           await setGoal(goal);
-          const row = await generateOnce(apiUrl, token, prisma, ownNames, clinicalCase, iteration, goal);
+          const row = await generateOnce(apiUrl, token, prisma, own, clinicalCase, iteration, goal);
           generations.push(row);
           log(row);
         }
@@ -801,7 +1110,7 @@ async function main() {
       // una variación del proveedor en el tiempo no caiga sobre un solo caso.
       for (let iteration = 1; iteration <= iterations; iteration += 1) {
         for (const clinicalCase of cases) {
-          const row = await generateOnce(apiUrl, token, prisma, ownNames, clinicalCase, iteration);
+          const row = await generateOnce(apiUrl, token, prisma, own, clinicalCase, iteration);
           generations.push(row);
           log(row);
         }
@@ -880,6 +1189,12 @@ module.exports = {
   aiTextChars,
   evaluateProposal,
   wilson,
+  newcombe,
   compareRuns,
   assertNotRateLimited,
+  retrievalOf,
+  citationsOf,
+  textsWithMarkers,
+  invalidOutputCause,
+  guidelineStages,
 };

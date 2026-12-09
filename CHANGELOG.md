@@ -6,6 +6,43 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **La sección de cada fragmento recuperado queda en la traza** (T51). `retrieval.fragments[].section`, que el servicio de IA manda desde su plantilla `plan_proposal_v12`, se acepta y se guarda en `ai_generation.retrieval`. Es opcional: una traza anterior no lo tiene. `measure-generation` la registra en los fragmentos de cada generación. La API no expone la recuperación, así que su contrato no cambia. Copia del contrato de IA (`src/schemas/fixtures/ia.openapi.json`) actualizada.
+- **Pautas de preferencia de la GAPA en la evaluación** (T51). `adequacy-guidelines.js` suma PA-GEN-12 a 16, que se aplican a todos los pacientes y solo informan, sin umbral:
+  - **PA-GEN-12:** de las grasas del plan, el % saludable (aceites, frutas oleosas, frutos secos y semillas) frente a grasas sólidas y mayonesa.
+  - **PA-GEN-13:** de las carnes rojas, el % de cortes magros (CM-06).
+  - **PA-GEN-14:** de los quesos, el % de blandos (CM-11, nuevo).
+  - **PA-GEN-15:** el % de opciones con consumo opcional, en total y por tipo: grasas sólidas o mayonesa, azúcar y dulces, galletitas dulces y pastelería.
+  - **PA-GEN-16:** el % de opciones con sal, caldo o fiambres, y el % de almuerzos y cenas con un condimento que reemplace la sal.
+
+  `foodRatio` mide ahora qué parte de un componente es de otro (por ejemplo, de las grasas, las saludables). Prueba en `adequacy-guidelines.test.js`. Fuentes y criterios en `docs/pautas-de-adecuacion.md`.
+- **Recetas candidatas ordenadas según lo que necesita el paciente** (T51, DA-60). `buildContext` ya no ordena las recetas por nombre: `src/domain/generacion/recipePriority.js` las agrupa por comida y, dentro de cada una, las ordena por tres niveles:
+  1. las pautas de las patologías y del objetivo del paciente, restando las recetas con algo que una regla de su patología modera;
+  2. sus preferencias (condiciones `preference` sobre un alimento o un grupo);
+  3. las pautas generales (suma lo que la GAPA prefiere, resta lo que pide limitar) y la composición esperada de la comida (DA-29).
+
+  A igual puntaje decide el azar (`Math.random`, inyectable). La IA elegía en buena parte por la posición en la lista; así, la posición dice cuánto le sirve la receta a ese paciente. No saca ni agrega recetas, y el contrato con `nutria-ia` no cambia. `planGeneration.service` le pasa la jerarquía completa de grupos y las reglas que moderan. Pruebas en `recipePriority.test.js` y `buildContext.test.js`.
+- **Componentes de las pautas compartidos** (T51, DA-60). Qué cuenta para cada pauta pasa de `scripts/adequacy-guidelines.js` a `src/domain/pautas/componentes.js`, que usan la generación y la evaluación. Integral (CM-04) y descremado (CM-05) pasan a ser reglas (un cereal con fibra, salvo las excepciones; "descremado" en el nombre, más la Ricota), así cuentan también los alimentos propios de cada nutricionista. Sobre el catálogo del seed dan las mismas listas (prueba en `adequacy-guidelines.test.js`).
+- **`measure-generation` cuenta los alimentos propios** (T51): cuántos ítems de alimentos propios de la cuenta de los casos tiene cada propuesta (`recipes.ownFoods`) y su columna en la tabla de recetas.
+- **Catálogo del seed alineado con las pautas** (T51):
+  - Alimento común *Queso fresco descremado*. Yogur natural y queso fresco pasan a descremados en 12 recetas comunes y 2 propias, con los mismos nombres.
+  - La nutricionista 1 suma el alimento propio *Galletas de arroz integral*, junto al *Kéfir* que ya tenía, y tres recetas propias de desayuno y merienda sin TACC, dos de ellas con ese alimento. Los alimentos propios pasan a `PRIVATE_FOODS` de `private-recipes.js`.
+  - Pescado graso: dos recetas comunes (caballa con papa y huevo; sardinas con papas) y dos propias (quinoa con caballa; caballa al horno con batata).
+  - Condimentos en lugar de sal (PA-GEN-16, PA-HTA-02): cada receta común y propia de almuerzo y cena lleva una hierba o especia. Se sumaron en 60 que no tenían ninguna (37 comunes y 23 propias), con la que corresponde a la preparación y nombrada en su paso. Un test del seed lo exige. En la medición, las opciones de almuerzo y cena con condimento pasan de 13,6 % a 80,9 %.
+  - El seed carga los alimentos propios antes que las recetas propias, para que estas puedan usarlos. Pruebas de las recetas del seed con los alimentos propios.
+  - *Galletas de arroz integral* cuenta como integral por la regla de CM-04 y como sin gluten por la lista de PA-CEL-02. El evaluador no exige que esté en el catálogo (`ACCOUNT_FOODS`), porque otra cuenta no la ve.
+
+- **`measure-generation` mide el RAG** (T51; DA-55). Por generación guarda:
+  - la recuperación de la traza: estado, motivo, duración y fragmentos con su documento y página;
+  - las citas del plan, leídas de `plan_citation`, y los dos textos que pueden citar;
+  - cuántos textos de la IA tienen una marca de cita entre corchetes;
+  - si una salida inválida se rechazó por sus citas. Repite sobre la respuesta cruda el control de existencia de `nutria-ia`.
+
+  Una generación con la recuperación `unavailable` cuenta como falla de la corrida (DA-55, punto 5). Se agregan dos tablas:
+  - **Recuperación y citas:** estados, P95 de la recuperación, fragmentos, rechazadas por citas con su intervalo, propuestas con citas y con marcas.
+  - **Diagnóstico por etapa de cada pauta:** si llegó un fragmento de su página, si se citó, y el cumplimiento cuando llegó y cuando no. Las páginas de cada pauta están en `GUIDELINE_SOURCES` de `adequacy-guidelines.js`.
+
+  `--compare` suma el intervalo de Newcombe de la diferencia sobre todos los casos en común, y los tokens de salida, el overhead y la recuperación como informativos. `--from <json>` compara dos corridas guardadas sin generar. Pruebas en `measure-generation.test.js`.
+
 - **Traza de la recuperación y citas del plan** (T50; DA-55; RF-41, RNF-05, RNF-11). Migración `agrega_recuperacion_y_citas_del_plan`.
   - `ai_generation` guarda la recuperación que devuelve el servicio de IA tal como llega, en `retrieval` (jsonb): estado, motivo, versión del corpus, modelo, versión de la consulta, consultas, duración y fragmentos con sus oraciones. El estado se repite en `retrieval_status`. Se guarda también en las generaciones fallidas que llegaron al proveedor (DA-31), incluidas las rechazadas por citas inválidas. CHECK `ai_generation_retrieval_chk`: las dos columnas presentes o las dos null (generación anterior a T50 o servicio sin RAG).
   - Tabla `plan_citation`: cada cita del plan con el texto al que corresponde (`situational_diagnosis` o `contextual_recommendations`), la generación que la produjo, la obra, la página y las oraciones citadas. El texto citado lo arma el backend con `retrieval.fragments[].sentences` (`src/domain/generacion/citations.js`), sin consultar la base del corpus. CHECK `plan_citation_sentences_chk`.

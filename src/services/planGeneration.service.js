@@ -161,6 +161,9 @@ function createPlanGenerationService({
         conditions: inputs.conditions,
         catalog: allowed,
         mealTypes,
+        allGroups: inputs.catalog.groups,
+        moderatedRules,
+        random: Math.random,
       });
 
       const response = await requestProposal(patientId, nutritionistId, context);
