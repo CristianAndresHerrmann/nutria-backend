@@ -10,7 +10,7 @@ const { createRecommendationSchema, updateRecommendationSchema } = require('../s
 const { patientConditionSchema } = require('../schemas/patientCondition.schema');
 const { consultationSchema, createConsultationSchema } = require('../schemas/consultation.schema');
 const { consultationMeasurementSchema, measurementSchema } = require('../schemas/measurement.schema');
-const { generatePlanSchema, updatePlanSchema } = require('../schemas/plan.schema');
+const { generatePlanSchema, updatePlanSchema, approvePlanSchema } = require('../schemas/plan.schema');
 const annotations = require('./requestAnnotations.json');
 
 // Mismos nombres que referencian las rutas. Los tipos, campos y límites salen
@@ -39,6 +39,7 @@ const requestValidators = {
   MeasurementInput: measurementSchema,
   GeneratePlanInput: generatePlanSchema,
   PlanInput: updatePlanSchema,
+  ApprovePlanInput: approvePlanSchema,
 };
 
 function toRequestSchema(schema) {

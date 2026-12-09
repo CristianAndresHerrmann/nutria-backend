@@ -29,7 +29,7 @@ beforeEach(async () => {
   const consultation = await consultations.create(owner.patient.id, owner.nutritionist.id,
     { type: 'first', date: new Date('2026-01-01') }, [{ description: 'Hábito ficticio' }], [{ type: 'weight', value: 70, unit: 'kg' }]);
   const measurement = await prisma.measurement.findFirst({ where: { consultationId: consultation.id } });
-  const plan = await prisma.plan.create({ data: { patientId: owner.patient.id, nutritionistId: owner.nutritionist.id, introduction: 'Borrador ficticio' } });
+  const plan = await prisma.plan.create({ data: { patientId: owner.patient.id, nutritionistId: owner.nutritionist.id, version: 1, introduction: 'Borrador ficticio' } });
   const recipe = await recipes.create(owner.nutritionist.id, { name: 'Receta privada ficticia' }, [{ foodId: catalog.food.id }], ['lunch']);
   records = { condition, consultation, measurement, plan, recipe };
 });
@@ -260,7 +260,7 @@ describe('Selector de recetas de un plan — API real + Postgres', () => {
   });
 
   it('un plan no puede guardar la receta privada de otro nutricionista', async () => {
-    const draft = await prisma.plan.create({ data: { patientId: other.patient.id, nutritionistId: other.nutritionist.id, introduction: 'Borrador ficticio' } });
+    const draft = await prisma.plan.create({ data: { patientId: other.patient.id, nutritionistId: other.nutritionist.id, version: 1, introduction: 'Borrador ficticio' } });
     const before = await snapshotDatabase();
     const updated = await request(`/patients/${other.patient.id}/plans/${draft.id}`, other.nutritionist, 'PUT', {
       introduction: 'Cambio ficticio',
@@ -566,5 +566,108 @@ describe('Categoría de objetivo, equipamiento y minutos por día — API real +
     expect(names(selector)).toEqual(['Común de anafe']);
     // Sin paciente, el catálogo no se recorta.
     expect(names(await request('/recipes', other.nutritionist))).toEqual(['Común de anafe', 'Común de horno']);
+  });
+});
+
+// T63: generar → editar → aprobar → crear plan nuevo desde el aprobado, por la
+// API real. Datos ficticios. El paciente owner tiene una alergia cargada (no le
+// faltan datos clínicos) y ya tiene un borrador, la versión 1 (records.plan).
+describe('Aprobación y versionado del plan — API real + Postgres (T63)', () => {
+  const plansPath = (tenant) => `/patients/${tenant.patient.id}/plans`;
+  const planPath = (tenant, id) => `${plansPath(tenant)}/${id}`;
+  const generateFor = (tenant) => plans.createGenerated(tenant.nutritionist.id, {
+    patientId: tenant.patient.id, ...draftContent(), generation: generationData(),
+  });
+
+  it('recorrido completo: el bloqueo impide aprobar, el borrador no se copia, el aprobado es inmutable y se copia en un borrador vinculado', async () => {
+    const otherFood = await prisma.food.create({ data: { name: 'Otro alimento ficticio', foodGroupId: catalog.group.id } });
+    const generated = await generateFor(owner);
+    const path = planPath(owner, generated.id);
+
+    // El borrador generado tiene un ítem no reconocido: bloquea.
+    const blocked = await request(`${path}/approve`, owner.nutritionist, 'POST', {});
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toMatchObject({ code: 'PLAN_HAS_BLOCKING_FINDINGS', details: { blockingCount: 1 } });
+    expect((await request(path)).body.status).toBe('draft');
+
+    // Un borrador no se copia: se edita.
+    const draftCopy = await request(`${path}/copy`, owner.nutritionist, 'POST');
+    expect(draftCopy.status).toBe(409);
+    expect(draftCopy.body.error.code).toBe('PLAN_NOT_APPROVED');
+
+    const edited = await request(path, owner.nutritionist, 'PUT', {
+      introduction: 'Borrador corregido', meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'food', foodId: otherFood.id }] }] }],
+      citationIds: [],
+    });
+    expect(edited.status).toBe(200);
+
+    // Solo advertencias (composición): se aprueba.
+    const approved = await request(`${path}/approve`, owner.nutritionist, 'POST', {});
+    expect(approved.status).toBe(200);
+    expect(approved.body).toMatchObject({ status: 'approved', version: 2, missingDataConfirmedAt: null, firstExportedAt: null });
+    expect(approved.body.approvedAt).toEqual(expect.any(String));
+    expect(approved.body.findings.every(({ severity }) => severity === 'warning')).toBe(true);
+
+    // Inmutable: ni PUT ni otra aprobación, y abrirlo no lo revalida.
+    const before = await snapshotDatabase();
+    const put = await request(path, owner.nutritionist, 'PUT', { introduction: 'Cambio', meals: [], citationIds: [] });
+    expect(put.status).toBe(409);
+    expect(put.body.error.code).toBe('PLAN_APPROVED');
+    expect((await request(`${path}/approve`, owner.nutritionist, 'POST', {})).body.error.code).toBe('PLAN_APPROVED');
+    expect(await snapshotDatabase()).toEqual(before);
+    await prisma.patientCondition.create({ data: { patientId: owner.patient.id, type: 'intolerance', foodId: otherFood.id } });
+    const findingsAtApproval = await prisma.finding.findMany({ where: { planId: generated.id } });
+    const reopened = await request(path);
+    expect(reopened.body.findings).toEqual(approved.body.findings);
+    expect(await prisma.finding.findMany({ where: { planId: generated.id } })).toEqual(findingsAtApproval);
+
+    // Plan nuevo a partir del aprobado: borrador v3, vinculado, revalidado con la intolerancia nueva y editable.
+    const copy = await request(`${path}/copy`, owner.nutritionist, 'POST');
+    expect(copy.status).toBe(201);
+    expect(copy.body).toMatchObject({ status: 'draft', version: 3, previousPlanId: generated.id, previousPlan: { version: 2 } });
+    expect(copy.body.introduction).toBe('Borrador corregido');
+    expect(copy.body.findings.map(({ type }) => type)).toContain('direct_condition');
+    const copyEdit = await request(planPath(owner, copy.body.id), owner.nutritionist, 'PUT', {
+      introduction: 'Ajuste', meals: [], citationIds: [],
+    });
+    expect(copyEdit.status).toBe(200);
+
+    const list = await request(plansPath(owner));
+    expect(list.body.map(({ version, status, current }) => [version, status, current])).toEqual([
+      [3, 'draft', false],
+      [2, 'approved', true],
+      [1, 'draft', false],
+    ]);
+  });
+
+  it('sin datos clínicos exige la confirmación de RF-45 y registra su fecha', async () => {
+    // El paciente de other no tiene condiciones ni medicación.
+    const otherFood = await prisma.food.create({ data: { name: 'Alimento confirmado ficticio', foodGroupId: catalog.group.id } });
+    const generated = await generateFor(other);
+    const path = planPath(other, generated.id);
+    await request(path, other.nutritionist, 'PUT', {
+      meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'food', foodId: otherFood.id }] }] }], citationIds: [],
+    });
+
+    const unconfirmed = await request(`${path}/approve`, other.nutritionist, 'POST', {});
+    expect(unconfirmed.status).toBe(400);
+    expect(unconfirmed.body.error.details.fields).toHaveProperty('confirmMissingClinicalData');
+
+    const confirmed = await request(`${path}/approve`, other.nutritionist, 'POST', { confirmMissingClinicalData: true });
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.missingDataConfirmedAt).toBe(confirmed.body.approvedAt);
+  });
+
+  it('aprobar o copiar un plan ajeno responde 404 sin escribir nada', async () => {
+    const before = await snapshotDatabase();
+    const path = planPath(owner, records.plan.id);
+
+    expect((await request(`${path}/approve`, other.nutritionist, 'POST', { confirmMissingClinicalData: true })).status).toBe(404);
+    expect((await request(`${path}/copy`, other.nutritionist, 'POST')).status).toBe(404);
+    // Bajo el paciente propio, con el id de un plan ajeno.
+    const underOwn = planPath(other, records.plan.id);
+    expect((await request(`${underOwn}/approve`, other.nutritionist, 'POST', {})).status).toBe(404);
+    expect((await request(`${underOwn}/copy`, other.nutritionist, 'POST')).status).toBe(404);
+    expect(await snapshotDatabase()).toEqual(before);
   });
 });

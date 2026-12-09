@@ -1,4 +1,4 @@
-// Modelo lógico vigente — Incrementos 1 a 3.
+// Modelo lógico vigente — Incrementos 1 a 4.
 // Incremento 1 (T4): Nutritionist y Patient con sus campos base (RF-02, RF-03, RF-15, RF-17).
 // Incremento 2 (T14): datos clínicos y contextuales del paciente (RF-04 a RF-14), consultas,
 // mediciones y laboratorio, hábitos pautados, y catálogos de alimentos, recetas y
@@ -6,8 +6,8 @@
 // nombres de catálogo sin distinguir mayúsculas. Incremento 3 (T31): rol, estado y fecha de
 // alta de la cuenta. T32: plan alimentario, reglas clínicas, hallazgos y generaciones de IA
 // (RF-34, RF-36, RF-41, RF-43, RF-47). T37: la traza de una generación fallida queda sin
-// plan, colgada del paciente. Los estados de aprobación y el versionado del plan
-// llegan en el Incremento 4.
+// plan, colgada del paciente. Incremento 4 (T63): aprobación, versión y vínculo entre planes
+// (RF-42, RF-48, RF-53).
 //
 // Convención de nombres: campos en camelCase (idiomático de Prisma/JS), mapeados con
 // @map a columnas snake_case en Postgres. Los valores de los enums también son
@@ -512,10 +512,12 @@ model ClinicalRecommendation {
 // docs/decisiones/ajustes-al-modelo-del-anexo-a-incremento-3.md en el repo raíz.
 // ---------------------------------------------------------------------------
 
-// Solo borrador por ahora: aprobado (RF-48) se agrega en el Incremento 4 con un
+// Borrador (editable, validado en cada guardado) y aprobado (inmutable). Sin
+// estado de revisión ni de entregado (RF-48). approved se agregó en T63 con un
 // ALTER TYPE ... ADD VALUE.
 enum PlanStatus {
   draft
+  approved
 
   @@map("plan_status")
 }
@@ -529,6 +531,26 @@ enum PlanStatus {
 // Las recomendaciones son cuatro textos editables (RF-40). Las que se toman del
 // catálogo se copian en clinicalRecommendations: un plan no cambia por una
 // corrección posterior del catálogo (DA-16).
+//
+// Aprobación y versionado (T63, DA-61):
+// - Un plan aprobado no se modifica (RF-42). approvedAt se registra al aprobar
+//   (RF-53); missingDataConfirmedAt, si se aprobó confirmando que el paciente no
+//   tiene datos clínicos cargados (RF-45); firstExportedAt lo completa la
+//   exportación (T64).
+// - version numera los planes de cada paciente desde 1, en el orden en que se
+//   crean (generados o copiados). Los borradores no se borran.
+// - previousPlanId es el plan del que se copió este (RF-42). La FK compuesta
+//   (previous_plan_id, patient_id, nutritionist_id) → plan(id, patient_id,
+//   nutritionist_id) impide vincular un plan de otro paciente o de otro
+//   nutricionista. Es NO ACTION y no SET NULL: SET NULL sobre una FK compuesta
+//   anularía también patient_id. NO ACTION se verifica al final de la
+//   sentencia, así que borrar un paciente borra en cascada sus planes
+//   vinculados.
+// - CHECK en la migración agrega_aprobacion_y_versionado_del_plan:
+//   plan_approval_chk (approved_at si y solo si status = approved),
+//   plan_missing_data_confirmation_chk y plan_first_export_chk (solo en un plan
+//   aprobado), plan_version_chk (version > 0) y plan_previous_plan_chk (un plan no
+//   se vincula consigo mismo).
 model Plan {
   id             String       @id @default(uuid()) @db.Uuid
   patientId      String       @map("patient_id") @db.Uuid
@@ -536,6 +558,15 @@ model Plan {
   nutritionistId String       @map("nutritionist_id") @db.Uuid
   nutritionist   Nutritionist @relation(fields: [nutritionistId], references: [id])
   status         PlanStatus   @default(draft)
+  version        Int
+
+  previousPlanId String? @map("previous_plan_id") @db.Uuid
+  previousPlan   Plan?   @relation("PlanVersions", fields: [previousPlanId, patientId, nutritionistId], references: [id, patientId, nutritionistId], onDelete: NoAction)
+  nextPlans      Plan[]  @relation("PlanVersions")
+
+  approvedAt             DateTime? @map("approved_at")
+  missingDataConfirmedAt DateTime? @map("missing_data_confirmed_at")
+  firstExportedAt        DateTime? @map("first_exported_at")
 
   situationalDiagnosis String? @map("situational_diagnosis")
   introduction         String?
@@ -555,8 +586,10 @@ model Plan {
   recipes       Recipe[]
   citations     PlanCitation[]
 
-  @@index([patientId])
+  @@unique([patientId, version])
+  @@unique([id, patientId, nutritionistId])
   @@index([nutritionistId])
+  @@index([previousPlanId])
   @@map("plan")
 }
 

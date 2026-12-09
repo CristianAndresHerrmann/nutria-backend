@@ -330,7 +330,7 @@ describe('ai_generation — CHECK de las migraciones', () => {
     ['rawResponse', null, 'ai_generation_response_chk'],
     ['planId', null, 'ai_generation_plan_chk'],
   ])('rechaza %s = %s', async (field, value, constraint) => {
-    const plan = await prisma.plan.create({ data: { patientId: owner.patient.id, nutritionistId: owner.nutritionist.id } });
+    const plan = await prisma.plan.create({ data: { patientId: owner.patient.id, nutritionistId: owner.nutritionist.id, version: 1 } });
     const before = await snapshotDatabase();
     await expect(prisma.aiGeneration.create({ data: {
       ...generationData(), patientId: owner.patient.id, nutritionistId: owner.nutritionist.id, planId: plan.id,
@@ -348,7 +348,7 @@ describe('ai_generation — CHECK de las migraciones', () => {
   it('una falla no admite resultado de validación ni plan', async () => {
     await expect(plans.recordFailedGeneration(owner.patient.id, owner.nutritionist.id,
       generationData({ result: 'timeout', rawResponse: null }))).rejects.toThrow('ai_generation_validation_chk');
-    const plan = await prisma.plan.create({ data: { patientId: owner.patient.id, nutritionistId: owner.nutritionist.id } });
+    const plan = await prisma.plan.create({ data: { patientId: owner.patient.id, nutritionistId: owner.nutritionist.id, version: 1 } });
     await expect(prisma.aiGeneration.create({ data: {
       ...generationData({ result: 'provider_error', rawResponse: null, validationResult: null }),
       patientId: owner.patient.id, nutritionistId: owner.nutritionist.id, planId: plan.id,
@@ -360,5 +360,145 @@ describe('ai_generation — CHECK de las migraciones', () => {
       generationData({ result, rawResponse: result === 'invalid_response' ? 'respuesta ficticia inválida' : null, validationResult: null }));
     expect(trace).toMatchObject({ result, planId: null, patientId: owner.patient.id, nutritionistId: owner.nutritionist.id });
     expect(await prisma.aiGeneration.findUnique({ where: { id: trace.id } })).toEqual(trace);
+  });
+});
+
+describe('aprobación, versión y vínculo entre planes contra Postgres (T63)', () => {
+  const warning = (plan) => [{
+    type: 'composition', severity: 'warning', optionId: plan.meals[0].options[0].id, message: 'Composición ficticia',
+  }];
+
+  function approve(plan, overrides = {}) {
+    return plans.approve(plan.id, owner.patient.id, owner.nutritionist.id, {
+      findings: warning(plan), expectedUpdatedAt: plan.updatedAt, ...overrides,
+    });
+  }
+
+  function copyOf(plan, { nutritionistId = owner.nutritionist.id, patientId = owner.patient.id } = {}) {
+    const { fields, meals } = draftContent();
+    return plans.createCopy(nutritionistId, { patientId, previousPlanId: plan.id, fields, meals, findings: [] });
+  }
+
+  it('numera los planes de cada paciente desde 1, en el orden en que se crean', async () => {
+    const first = await createGenerated();
+    const second = await createGenerated();
+    const othersFirst = await plans.createGenerated(other.nutritionist.id, {
+      patientId: other.patient.id, ...draftContent(), generation: generationData(),
+    });
+
+    expect([first.version, second.version, othersFirst.version]).toEqual([1, 2, 1]);
+  });
+
+  it('dos generaciones simultáneas del mismo paciente no toman la misma versión', async () => {
+    const created = await Promise.all([createGenerated(), createGenerated(), createGenerated()]);
+
+    expect(created.map(({ version }) => version).sort()).toEqual([1, 2, 3]);
+  });
+
+  it('la UNIQUE (patient_id, version) rechaza una versión repetida', async () => {
+    await createGenerated();
+    await expect(prisma.plan.create({ data: { patientId: owner.patient.id, nutritionistId: owner.nutritionist.id, version: 1 } }))
+      .rejects.toMatchObject({ code: 'P2002' });
+  });
+
+  it('approve deja el plan aprobado con su fecha y los hallazgos de la aprobación', async () => {
+    const draft = await createGenerated();
+
+    const approved = await approve(draft, { missingDataConfirmed: true });
+
+    expect(approved).toMatchObject({ status: 'approved', approvedAt: expect.any(Date) });
+    expect(approved.missingDataConfirmedAt).toEqual(approved.approvedAt);
+    expect(approved.findings).toMatchObject(warning(draft));
+    expect(await prisma.finding.findUnique({ where: { id: draft.findings[0].id } })).toBeNull();
+  });
+
+  it('un plan aprobado no se reemplaza, no se revalida ni se vuelve a aprobar: el repositorio no escribe', async () => {
+    const approved = await approve(await createGenerated());
+    const before = await snapshotDatabase();
+
+    expect(await plans.replaceDraft(approved.id, owner.patient.id, owner.nutritionist.id, draftContent())).toBeNull();
+    expect(await plans.replaceFindings(approved.id, owner.nutritionist.id, [])).toBeNull();
+    expect(await approve(approved)).toBeNull();
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('approve no escribe si el borrador se editó después de leerlo', async () => {
+    const draft = await createGenerated();
+    await delay(5);
+    await plans.replaceDraft(draft.id, owner.patient.id, owner.nutritionist.id, draftContent());
+    const before = await snapshotDatabase();
+
+    expect(await approve(draft)).toBeNull();
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('un nutricionista ajeno no aprueba ni copia un plan', async () => {
+    const draft = await createGenerated();
+    const before = await snapshotDatabase();
+
+    expect(await plans.approve(draft.id, owner.patient.id, other.nutritionist.id, {
+      findings: [], expectedUpdatedAt: draft.updatedAt,
+    })).toBeNull();
+    // Con el paciente ajeno, la base lo rechaza por la versión o por la FK compuesta.
+    await expect(copyOf(draft, { nutritionistId: other.nutritionist.id }))
+      .rejects.toMatchObject({ code: expect.stringMatching(/^P200[23]$/) });
+    await expect(copyOf(draft, { nutritionistId: other.nutritionist.id, patientId: other.patient.id }))
+      .rejects.toMatchObject({ code: 'P2003' });
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('createCopy crea un borrador vinculado con la versión siguiente, sin citas ni traza, y no toca el origen', async () => {
+    const source = await approve(await createWithCitations());
+    const sourceBefore = await prisma.plan.findUnique({ where: { id: source.id }, include: { findings: true, citations: true } });
+
+    const copy = await copyOf(source);
+
+    expect(copy).toMatchObject({ status: 'draft', version: 2, previousPlanId: source.id, previousPlan: { id: source.id, version: 1 } });
+    expect(copy.approvedAt).toBeNull();
+    expect(copy.citations).toEqual([]);
+    expect(await prisma.aiGeneration.count({ where: { planId: copy.id } })).toBe(0);
+    expect(await prisma.plan.findUnique({ where: { id: source.id }, include: { findings: true, citations: true } }))
+      .toEqual(sourceBefore);
+  });
+
+  it('la FK compuesta del vínculo rechaza un origen de otro paciente del mismo nutricionista', async () => {
+    const sibling = await prisma.patient.create({ data: { firstName: 'Otro ficticio', lastName: 'Prueba', nutritionistId: owner.nutritionist.id } });
+    const siblingPlan = await plans.createGenerated(owner.nutritionist.id, {
+      patientId: sibling.id, ...draftContent(), generation: generationData(),
+    });
+    const before = await snapshotDatabase();
+
+    await expect(copyOf(siblingPlan)).rejects.toMatchObject({ code: 'P2003' });
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('borrar un paciente borra en cascada sus planes vinculados', async () => {
+    const source = await createGenerated();
+    await copyOf(await copyOf(source));
+
+    await prisma.patient.delete({ where: { id: owner.patient.id } });
+
+    expect(await prisma.plan.count({ where: { patientId: owner.patient.id } })).toBe(0);
+  });
+
+  it.each([
+    ['aprobado sin fecha de aprobación', { status: 'approved' }, 'plan_approval_chk'],
+    ['borrador con fecha de aprobación', { approvedAt: new Date() }, 'plan_approval_chk'],
+    ['confirmación de datos faltantes sin aprobación', { missingDataConfirmedAt: new Date() }, 'plan_missing_data_confirmation_chk'],
+    ['exportación sin aprobación', { firstExportedAt: new Date() }, 'plan_first_export_chk'],
+    ['versión 0', { version: 0 }, 'plan_version_chk'],
+  ])('rechaza un plan %s', async (_label, data, constraint) => {
+    const draft = await createGenerated();
+    const before = await snapshotDatabase();
+
+    await expect(prisma.plan.update({ where: { id: draft.id }, data })).rejects.toThrow(constraint);
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('plan_previous_plan_chk rechaza un plan vinculado consigo mismo', async () => {
+    const draft = await createGenerated();
+
+    await expect(prisma.plan.update({ where: { id: draft.id }, data: { previousPlanId: draft.id } }))
+      .rejects.toThrow('plan_previous_plan_chk');
   });
 });

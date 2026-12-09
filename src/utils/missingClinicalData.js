@@ -1,7 +1,7 @@
 // Aviso de RF-45 (parte de la ficha): se señala cuando el paciente no tiene
 // registrada ninguna patología, alergia, intolerancia ni medicación. Rechazos y
 // preferencias no cuentan: no hablan de una restricción clínica. El aviso no
-// bloquea nada; la confirmación antes de aprobar un plan es del Incremento 4.
+// bloquea la generación; aprobar un plan exige confirmarlo (T63).
 const RESTRICTION_CONDITION_TYPES = ['pathology', 'allergy', 'intolerance'];
 
 function isMissingClinicalData({ medication, restrictionConditionCount }) {

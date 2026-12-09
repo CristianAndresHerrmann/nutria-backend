@@ -512,6 +512,15 @@
       }
     }
   },
+  "ApprovePlanInput": {
+    "description": "Opcional. Sin body se aprueba un plan de un paciente con datos clínicos cargados.",
+    "properties": {
+      "confirmMissingClinicalData": {
+        "description": "Confirmación de que el paciente no tiene patologías, alergias, intolerancias ni medicación registradas (RF-45). Obligatoria (`true`) solo en ese caso: si falta, `400` en `details.fields.confirmMissingClinicalData`. Se registra la fecha en `missingDataConfirmedAt`.",
+        "example": true
+      }
+    }
+  },
   "PlanInput": {
     "description": "Reemplazo completo del borrador. Un texto omitido o vacío se guarda como `null`. Se admiten comidas sin opciones y opciones sin ítems (guardado parcial).",
     "properties": {

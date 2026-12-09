@@ -520,13 +520,47 @@ const schemas = {
 
   PlanSummary: {
     type: 'object',
-    description: 'Plan en el historial del paciente.',
+    description: 'Plan en el historial del paciente, de la versión más nueva a la más antigua.',
     properties: {
       id: { type: 'string', format: 'uuid' },
       patientId: { type: 'string', format: 'uuid' },
-      status: { type: 'string', enum: ['draft'], description: 'Solo borrador en el Incremento 3.' },
+      status: { $ref: '#/components/schemas/PlanStatus' },
+      version: { $ref: '#/components/schemas/PlanVersion' },
+      approvedAt: { type: 'string', format: 'date-time', nullable: true },
+      previousPlan: { $ref: '#/components/schemas/PreviousPlan' },
+      current: {
+        type: 'boolean',
+        description: 'Plan vigente: el último aprobado del paciente. A lo sumo uno lo es.',
+      },
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  PlanStatus: {
+    type: 'string',
+    enum: ['draft', 'approved'],
+    description:
+      '`draft`: borrador, editable y validado en cada guardado. `approved`: aprobado, inmutable (RF-42, ' +
+      'RF-48). No hay estado de revisión ni de entregado.',
+  },
+
+  PlanVersion: {
+    type: 'integer',
+    minimum: 1,
+    example: 3,
+    description:
+      'Número del plan entre los del paciente, desde 1, en el orden en que se crearon (generados o ' +
+      'copiados). Los planes no se borran, así que la numeración no tiene huecos.',
+  },
+
+  PreviousPlan: {
+    type: 'object',
+    nullable: true,
+    description: 'El plan aprobado del que se copió este (RF-42), o `null` si salió de una generación.',
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      version: { $ref: '#/components/schemas/PlanVersion' },
     },
   },
 
@@ -559,7 +593,30 @@ const schemas = {
     properties: {
       id: { type: 'string', format: 'uuid' },
       patientId: { type: 'string', format: 'uuid' },
-      status: { type: 'string', enum: ['draft'] },
+      status: { $ref: '#/components/schemas/PlanStatus' },
+      version: { $ref: '#/components/schemas/PlanVersion' },
+      previousPlanId: { type: 'string', format: 'uuid', nullable: true },
+      previousPlan: { $ref: '#/components/schemas/PreviousPlan' },
+      approvedAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+        description: 'Fecha de aprobación (RF-53). Presente si y solo si el plan está aprobado.',
+      },
+      missingDataConfirmedAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+        description:
+          'Si se aprobó confirmando que el paciente no tiene patologías, alergias, intolerancias ni ' +
+          'medicación registradas (RF-45), la fecha de esa confirmación.',
+      },
+      firstExportedAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+        description: 'Fecha de la primera exportación del plan aprobado (RF-53).',
+      },
       ...planTextProperties,
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
@@ -633,7 +690,7 @@ const schemas = {
         type: 'array',
         description:
           'En el orden del plan: por comida, opción e ítem; dentro de un ítem, el no reconocido primero; ' +
-          'la composición al final de su opción.',
+          'la composición al final de su opción. En un plan aprobado, los del momento de la aprobación.',
         items: { $ref: '#/components/schemas/Finding' },
       },
       citations: {
@@ -748,7 +805,8 @@ const schemas = {
             type: 'string',
             description:
               '`VALIDATION_ERROR`, `INVALID_JSON`, `BAD_REQUEST` (400); `UNAUTHORIZED` (401); ' +
-              '`FORBIDDEN` (403); `NOT_FOUND` (404); `CONFLICT` (409); `PAYLOAD_TOO_LARGE` (413); ' +
+              '`FORBIDDEN` (403); `NOT_FOUND` (404); `CONFLICT`, `PLAN_APPROVED`, `PLAN_NOT_APPROVED`, ' +
+              '`PLAN_HAS_BLOCKING_FINDINGS`, `PLAN_CHANGED` (409); `PAYLOAD_TOO_LARGE` (413); ' +
               '`TOO_MANY_REQUESTS`, `GENERATION_RATE_LIMITED` (429); `INTERNAL_ERROR` ' +
               '(500); `BAD_GATEWAY` (502); `IA_UNAVAILABLE`, `SERVICE_UNAVAILABLE` (503).',
             example: 'UNAUTHORIZED',
@@ -758,7 +816,8 @@ const schemas = {
             type: 'object',
             description:
               'Opcional. En errores de validación (y en un 409 por valor duplicado) trae `fields`; ' +
-              'en `IA_UNAVAILABLE` trae `reason`; en `GENERATION_RATE_LIMITED` trae `retryAfterSeconds`.',
+              'en `IA_UNAVAILABLE` trae `reason`; en `GENERATION_RATE_LIMITED` trae `retryAfterSeconds`; ' +
+              'en `PLAN_HAS_BLOCKING_FINDINGS` trae `blockingCount`.',
             properties: {
               fields: {
                 type: 'object',
@@ -782,6 +841,10 @@ const schemas = {
               retryAfterSeconds: {
                 type: 'integer',
                 description: 'Segundos que faltan para que el nutricionista pueda volver a generar.',
+              },
+              blockingCount: {
+                type: 'integer',
+                description: 'Cantidad de hallazgos bloqueantes que impiden aprobar el plan.',
               },
             },
           },
@@ -1199,6 +1262,66 @@ const responses = {
           'Hay 214 recetas candidatas para este paciente y la generación admite hasta 200. Generá menos comidas a la vez o da de baja recetas propias que no uses.',
           { kind: 'recipes', count: 214, limit: 200 },
         ),
+      },
+    },
+  },
+
+  PlanApproved: {
+    description: 'El plan está aprobado y no se puede modificar (RF-42). No se cambió nada.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'PLAN_APPROVED',
+          'El plan está aprobado y no se puede modificar. Creá un plan nuevo a partir de este.',
+        ),
+      },
+    },
+  },
+
+  PlanNotApproved: {
+    description:
+      'El plan de origen es un borrador: solo se crea un plan nuevo a partir de uno aprobado (RF-42, ' +
+      'DA-61). Un borrador se edita directamente. No se creó nada.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'PLAN_NOT_APPROVED',
+          'Solo se crea un plan nuevo a partir de uno aprobado. Un borrador se edita directamente.',
+        ),
+      },
+    },
+  },
+
+  PlanApprovalConflict: {
+    description:
+      'El plan no se aprobó. `PLAN_APPROVED`: ya estaba aprobado. `PLAN_HAS_BLOCKING_FINDINGS`: la ' +
+      'revalidación con las condiciones vigentes del paciente encontró bloqueos (RF-46); los hallazgos ' +
+      'recién calculados quedan guardados en el borrador. `PLAN_CHANGED`: el borrador se editó mientras ' +
+      'se aprobaba.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        examples: {
+          aprobado: {
+            summary: 'Ya aprobado',
+            value: errorExample(
+              'PLAN_APPROVED',
+              'El plan está aprobado y no se puede modificar. Creá un plan nuevo a partir de este.',
+            ),
+          },
+          bloqueos: {
+            summary: 'Con bloqueos',
+            value: errorExample('PLAN_HAS_BLOCKING_FINDINGS', 'El plan tiene 2 bloqueos. Corregilos antes de aprobar.', {
+              blockingCount: 2,
+            }),
+          },
+          cambiado: {
+            summary: 'Editado mientras se aprobaba',
+            value: errorExample('PLAN_CHANGED', 'El plan cambió mientras se aprobaba. Revisalo y volvé a aprobarlo.'),
+          },
+        },
       },
     },
   },
