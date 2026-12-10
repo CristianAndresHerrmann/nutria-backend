@@ -72,14 +72,14 @@ const BY_SOURCE = {
 // groups: la jerarquía completa ({ id, name, parentId }), no solo los grupos que
 // se ofrecen. foods: los del catálogo permitido, con sus categorías.
 // conditions: las del paciente (patientCondition.repository). moderatedRules: las
-// reglas de sus patologías que moderan. goal y goalCategory: su objetivo (CM-08).
-function createRecipeScorer({ foods, groups, conditions, moderatedRules = [], goal = null, goalCategory = null }) {
+// reglas de sus patologías que moderan. goal y goalCategories: su objetivo (CM-08).
+function createRecipeScorer({ foods, groups, conditions, moderatedRules = [], goal = null, goalCategories = [] }) {
   const categoriesOf = (food) => (food.categories ?? []).map(({ category }) => category);
   const { foodIs } = compileComponents(groups, categoriesOf);
   const foodById = new Map(foods.map((food) => [food.id, food]));
 
   const pathologies = conditions.filter(({ type }) => type === 'pathology').map(({ pathology }) => pathology?.name);
-  const patient = { pathologies, goal, goalCategory };
+  const patient = { pathologies, goal, goalCategories };
   const specificSources = ['DM2', 'HTA', 'CEL', 'OBE'].filter((source) => APPLIES[source](patient));
   const preferences = conditions
     .filter(({ type }) => type === 'preference')

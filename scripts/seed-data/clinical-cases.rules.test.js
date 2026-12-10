@@ -148,6 +148,15 @@ const EXPECTED = {
   C6: [],
   C7: [['Lentejas', 'direct_condition', 'blocking']],
   C8: [],
+  C9: [
+    ['Pan francés', 'direct_condition', 'blocking'],
+    ['Pan sin TACC', 'direct_condition', 'blocking'],
+    ['Receta Milanesa de carne al horno con ensalada', 'direct_condition', 'blocking'],
+    ['Leche', 'direct_condition', 'blocking'],
+  ],
+  C10: [],
+  C11: [],
+  C12: [],
 };
 
 describe('casos clínicos de T41 contra la matriz de reglas (T35)', () => {

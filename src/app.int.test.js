@@ -502,22 +502,46 @@ describe('Curación del catálogo por el administrador — API real + Postgres (
   });
 });
 
-describe('Categoría de objetivo, equipamiento y minutos por día — API real + Postgres (T61, T62)', () => {
-  const structured = { goalCategory: 'lose_weight', hasOven: false, hasStovetop: true, hasMicrowave: null, cookingMinutesPerDay: 20 };
+describe('Categorías de objetivo, estado fisiológico, equipamiento y minutos por día — API real + Postgres (T61, T62, T79)', () => {
+  const structured = {
+    goalCategories: ['gain_weight', 'improve_habits'],
+    hasOven: false,
+    hasStovetop: true,
+    hasMicrowave: null,
+    cookingMinutesPerDay: 20,
+    physiologicalState: 'pregnancy',
+    physiologicalStateSince: '2026-08-01',
+    physiologicalStateUntil: '2027-05-08',
+  };
+  const stored = {
+    ...structured,
+    physiologicalStateSince: new Date('2026-08-01'),
+    physiologicalStateUntil: new Date('2027-05-08'),
+  };
+  const asJson = { ...structured, physiologicalStateSince: '2026-08-01T00:00:00.000Z', physiologicalStateUntil: '2027-05-08T00:00:00.000Z' };
 
   it('se guardan y se leen por la API, y null queda como sin dato', async () => {
     const path = `/patients/${owner.patient.id}`;
 
     const updated = await request(path, owner.nutritionist, 'PUT', { firstName: 'Paciente ficticio', lastName: 'Prueba', ...structured });
     expect(updated.status).toBe(200);
-    expect(updated.body).toMatchObject(structured);
-    expect((await request(path)).body).toMatchObject(structured);
-    expect(await prisma.patient.findUnique({ where: { id: owner.patient.id } })).toMatchObject(structured);
+    expect(updated.body).toMatchObject(asJson);
+    expect((await request(path)).body).toMatchObject(asJson);
+    expect(await prisma.patient.findUnique({ where: { id: owner.patient.id } })).toMatchObject(stored);
 
     // El PUT reemplaza el objeto completo: sin los campos, vuelven a sin dato.
     const cleared = await request(path, owner.nutritionist, 'PUT', { firstName: 'Paciente ficticio', lastName: 'Prueba' });
     expect(cleared.status).toBe(200);
-    expect(cleared.body).toMatchObject({ goalCategory: null, hasOven: null, hasStovetop: null, hasMicrowave: null, cookingMinutesPerDay: null });
+    expect(cleared.body).toMatchObject({
+      goalCategories: [],
+      physiologicalState: null,
+      physiologicalStateSince: null,
+      physiologicalStateUntil: null,
+      hasOven: null,
+      hasStovetop: null,
+      hasMicrowave: null,
+      cookingMinutesPerDay: null,
+    });
   });
 
   it('un valor fuera de rango o de la lista da 400 por campo y no escribe', async () => {
@@ -526,16 +550,22 @@ describe('Categoría de objetivo, equipamiento y minutos por día — API real +
     const response = await request(`/patients/${owner.patient.id}`, owner.nutritionist, 'PUT', {
       firstName: 'Paciente ficticio',
       lastName: 'Prueba',
-      goalCategory: 'gain_muscle',
+      goalCategories: ['lose_weight', 'gain_weight'],
       cookingMinutesPerDay: 1441,
+      physiologicalState: 'pregnancy',
+      physiologicalStateSince: '2026-08-01',
     });
 
     expect(response.status).toBe(400);
-    expect(Object.keys(response.body.error.details.fields).sort()).toEqual(['cookingMinutesPerDay', 'goalCategory']);
+    expect(Object.keys(response.body.error.details.fields).sort()).toEqual([
+      'cookingMinutesPerDay',
+      'goalCategories',
+      'physiologicalStateUntil',
+    ]);
     expect(await snapshotDatabase()).toEqual(before);
   });
 
-  it('la base rechaza minutos fuera de 1 a 1440 y una categoría fuera del enum aunque no pasen por la API', async () => {
+  it('la base rechaza minutos fuera de 1 a 1440, categorías inválidas y un estado fisiológico incompleto aunque no pasen por la API', async () => {
     const id = owner.patient.id;
     const before = await snapshotDatabase();
 
@@ -545,8 +575,20 @@ describe('Categoría de objetivo, equipamiento y minutos por día — API real +
       ).rejects.toThrow(/patient_cooking_minutes_per_day_chk/);
     }
     await expect(
-      prisma.$executeRaw`UPDATE patient SET goal_category = ${'gain_muscle'}::goal_category WHERE id = ${id}::uuid`,
+      prisma.$executeRaw`UPDATE patient SET goal_categories = ARRAY['tonificar']::goal_category[] WHERE id = ${id}::uuid`,
     ).rejects.toThrow();
+    await expect(
+      prisma.$executeRaw`UPDATE patient SET goal_categories = ARRAY['lose_weight', 'gain_weight']::goal_category[] WHERE id = ${id}::uuid`,
+    ).rejects.toThrow(/patient_goal_categories_weight_chk/);
+    await expect(
+      prisma.$executeRaw`UPDATE patient SET physiological_state = 'lactation' WHERE id = ${id}::uuid`,
+    ).rejects.toThrow(/patient_physiological_state_since_chk/);
+    await expect(
+      prisma.$executeRaw`UPDATE patient SET physiological_state = 'pregnancy', physiological_state_since = '2026-08-01' WHERE id = ${id}::uuid`,
+    ).rejects.toThrow(/patient_physiological_state_pregnancy_chk/);
+    await expect(
+      prisma.$executeRaw`UPDATE patient SET physiological_state = 'lactation', physiological_state_since = '2026-08-01', physiological_state_until = '2026-07-01' WHERE id = ${id}::uuid`,
+    ).rejects.toThrow(/patient_physiological_state_until_chk/);
     expect(await snapshotDatabase()).toEqual(before);
 
     await prisma.$executeRaw`UPDATE patient SET cooking_minutes_per_day = ${1440} WHERE id = ${id}::uuid`;

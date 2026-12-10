@@ -1,7 +1,7 @@
 const { z } = require('zod');
-const { GoalCategory } = require('@prisma/client');
+const { GoalCategory, PhysiologicalState } = require('@prisma/client');
 const { isMinor } = require('../utils/age');
-const { optionalField, pastOrTodayDate } = require('./common.schema');
+const { calendarDate, optionalField, pastOrTodayDate } = require('./common.schema');
 
 // Hoy se acepta (recién nacido).
 const birthDateField = optionalField(pastOrTodayDate('La fecha de nacimiento'));
@@ -50,6 +50,29 @@ const clinicalTextField = optionalField(
 );
 const clinicalBooleanField = optionalField(z.boolean('Debe ser sí o no'));
 
+// Categorías del objetivo (T79, DA-64): selección múltiple, sin repetidas. Bajar,
+// mantener y subir de peso se excluyen entre sí (también hay un CHECK en la base).
+// null, "" o ausente es la lista vacía, "sin dato".
+const EXCLUSIVE_WEIGHT_GOALS = ['lose_weight', 'maintain_weight', 'gain_weight'];
+const goalCategoriesField = z.preprocess(
+  (value) => (value === undefined || value === null || value === '' ? [] : value),
+  z
+    .array(z.enum(Object.values(GoalCategory), 'Elegí categorías de la lista'), 'Debe ser una lista')
+    .refine((values) => new Set(values).size === values.length, 'Hay una categoría repetida')
+    .refine(
+      (values) => values.filter((value) => EXCLUSIVE_WEIGHT_GOALS.includes(value)).length <= 1,
+      'Bajar, mantener y subir de peso no van juntas: elegí una',
+    ),
+);
+
+// Estado fisiológico (T79, DA-64). El fin del embarazo es la fecha probable de
+// parto, que puede ser futura; el inicio no.
+const physiologicalStateFields = {
+  physiologicalState: optionalField(z.enum(Object.values(PhysiologicalState), 'Elegí un estado de la lista')),
+  physiologicalStateSince: optionalField(pastOrTodayDate('La fecha de inicio')),
+  physiologicalStateUntil: optionalField(calendarDate('La fecha de fin')),
+};
+
 const clinicalPatientFields = {
   ...Object.fromEntries(CLINICAL_TEXT_FIELDS.map((field) => [field, clinicalTextField])),
   ...Object.fromEntries(CLINICAL_BOOLEAN_FIELDS.map((field) => [field, clinicalBooleanField])),
@@ -64,7 +87,8 @@ const basePatientFields = {
   email: optionalField(z.string().email('El email no tiene un formato válido')),
   livesWith: optionalField(z.string().max(255)),
   goal: optionalField(z.string().max(255)),
-  goalCategory: optionalField(z.enum(Object.values(GoalCategory), 'Elegí una categoría de la lista')),
+  goalCategories: goalCategoriesField,
+  ...physiologicalStateFields,
   referenceWeight: optionalField(z.coerce.number('El peso de referencia debe ser un número').positive('El peso de referencia debe ser mayor a cero')),
   guardianName: optionalField(z.string().max(255)),
   guardianRelationship: optionalField(z.string().max(255)),
@@ -90,10 +114,27 @@ function requireGuardianForMinors(data, ctx) {
   }
 }
 
+// Las mismas reglas que los CHECK de la migración, con el error en el campo.
+function validatePhysiologicalState(data, ctx) {
+  const { physiologicalState: state, physiologicalStateSince: since, physiologicalStateUntil: until } = data;
+  const issue = (path, message) => ctx.addIssue({ code: 'custom', path: [path], message });
+  if (!state) {
+    if (since) issue('physiologicalState', 'Elegí el estado al que corresponden las fechas');
+    else if (until) issue('physiologicalState', 'Elegí el estado al que corresponde la fecha');
+    return;
+  }
+  if (!since) issue('physiologicalStateSince', 'Indicá desde cuándo');
+  if (state === 'pregnancy' && !until) issue('physiologicalStateUntil', 'Indicá la fecha probable de parto');
+  if (since && until && until < since) issue('physiologicalStateUntil', 'No puede ser anterior a la fecha de inicio');
+}
+
 // Alta y edición comparten el mismo formulario en el frontend (mismo modo,
 // misma forma de body), así que comparten también el schema: ambas mandan el
 // objeto completo, no un diff parcial de campos.
-const patientSchema = z.strictObject(basePatientFields).superRefine(requireGuardianForMinors);
+const patientSchema = z
+  .strictObject(basePatientFields)
+  .superRefine(requireGuardianForMinors)
+  .superRefine(validatePhysiologicalState);
 
 // z.guid() y no z.uuid(): z.uuid() exige los bits de versión del RFC y
 // rechazaría ids con la forma 8-4-4-4-12 que el servicio sí acepta
@@ -109,4 +150,5 @@ module.exports = {
   CLINICAL_BOOLEAN_FIELDS,
   CLINICAL_TEXT_MAX_LENGTH,
   COOKING_MINUTES_MAX,
+  EXCLUSIVE_WEIGHT_GOALS,
 };

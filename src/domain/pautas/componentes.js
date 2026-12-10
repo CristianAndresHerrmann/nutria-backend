@@ -149,16 +149,18 @@ const MATCHERS = {
 };
 
 // CM-07 y CM-08: a quién se aplica cada fuente. Desde T61 el objetivo tiene una
-// categoría: las OBE se aplican con lose_weight. Un paciente sin categoría cae al
-// criterio de T58: "bajar de peso" en el texto (V).
+// categoría, y desde T79 varias: las OBE se aplican si una es lose_weight. Un
+// paciente sin categoría cae al criterio de T58: "bajar de peso" en el texto (V).
 const goalCategoryFor = (goal) => (/bajar de peso/i.test(goal ?? '') ? 'lose_weight' : 'other');
+const goalCategoriesOf = ({ goal, goalCategories }) =>
+  goalCategories?.length ? goalCategories : [goalCategoryFor(goal)];
 
 const APPLIES = {
   GEN: () => true,
   DM2: ({ pathologies }) => pathologies.includes('Diabetes'),
   HTA: ({ pathologies }) => pathologies.includes('Hipertensión'),
   CEL: ({ pathologies }) => pathologies.includes('Celiaquía'),
-  OBE: ({ goal, goalCategory }) => (goalCategory ?? goalCategoryFor(goal)) === 'lose_weight',
+  OBE: (patient) => goalCategoriesOf(patient).includes('lose_weight'),
 };
 
 // Resuelve los componentes contra la jerarquía de grupos ({ id, name, parentId },
@@ -206,5 +208,6 @@ module.exports = {
   GAPA_OPTIONAL,
   APPLIES,
   goalCategoryFor,
+  goalCategoriesOf,
   compileComponents,
 };

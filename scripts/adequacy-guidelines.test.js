@@ -119,10 +119,13 @@ describe('adequacy-guidelines — pautas de adecuación de T57 (T58)', () => {
     expect(ids({ goal: 'Quiere BAJAR DE PESO' })).toEqual([...gen, ...GUIDELINE_IDS.filter((id) => id.startsWith('PA-OBE'))]);
   });
 
-  it('con categoría de objetivo (T61), las OBE siguen a la categoría y no al texto', () => {
+  it('con categorías de objetivo (T61, T79), las OBE siguen a las categorías y no al texto', () => {
     const ids = (context) => Object.keys(evaluator.evaluate(GOOD_PLAN, context));
-    expect(ids({ goal: 'Llegar a su peso', goalCategory: 'lose_weight' })).toContain('PA-OBE-01');
-    expect(ids({ goal: 'Bajar de peso', goalCategory: 'other' })).not.toContain('PA-OBE-01');
+    expect(ids({ goal: 'Llegar a su peso', goalCategories: ['lose_weight'] })).toContain('PA-OBE-01');
+    expect(ids({ goal: 'Llegar a su peso', goalCategories: ['improve_habits', 'lose_weight'] })).toContain('PA-OBE-01');
+    expect(ids({ goal: 'Bajar de peso', goalCategories: ['other'] })).not.toContain('PA-OBE-01');
+    expect(ids({ goal: 'Bajar de peso', goalCategories: ['gain_weight'] })).not.toContain('PA-OBE-01');
+    expect(ids({ goal: 'Bajar de peso', goalCategories: [] })).toContain('PA-OBE-01');
     expect(goalCategoryFor('Quiere bajar de peso')).toBe('lose_weight');
     expect(goalCategoryFor('Comer más ordenado')).toBe('other');
     expect(goalCategoryFor(null)).toBe('other');
