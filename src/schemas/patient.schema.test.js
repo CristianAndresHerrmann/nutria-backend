@@ -75,13 +75,53 @@ describe('patient.schema', () => {
     expect(result.data.referenceWeight).toBeNull();
   });
 
-  it('acepta la categoría del objetivo de la lista, vacía como sin dato, y rechaza otra (T61)', () => {
+  it('acepta varias categorías del objetivo de la lista, vacía o ausente como sin dato (T61, T79)', () => {
     const base = { firstName: 'Ana', lastName: 'Diaz' };
-    expect(createPatientSchema.parse({ ...base, goalCategory: 'lose_weight' }).goalCategory).toBe('lose_weight');
-    expect(createPatientSchema.parse({ ...base, goalCategory: '' }).goalCategory).toBeNull();
-    const result = createPatientSchema.safeParse({ ...base, goalCategory: 'gain_muscle' });
+    const both = ['gain_weight', 'improve_habits'];
+    expect(createPatientSchema.parse({ ...base, goalCategories: both }).goalCategories).toEqual(both);
+    expect(createPatientSchema.parse({ ...base, goalCategories: [] }).goalCategories).toEqual([]);
+    expect(createPatientSchema.parse({ ...base, goalCategories: null }).goalCategories).toEqual([]);
+    expect(createPatientSchema.parse(base).goalCategories).toEqual([]);
+  });
+
+  it.each([
+    ['una fuera de la lista', ['tonificar'], 'Elegí categorías de la lista'],
+    ['una repetida', ['other', 'other'], 'Hay una categoría repetida'],
+    ['bajar y subir de peso juntas', ['lose_weight', 'gain_weight'], 'Bajar, mantener y subir de peso no van juntas: elegí una'],
+    ['mantener y bajar de peso juntas', ['maintain_weight', 'lose_weight'], 'Bajar, mantener y subir de peso no van juntas: elegí una'],
+    ['un texto en vez de una lista', 'lose_weight', 'Debe ser una lista'],
+  ])('rechaza las categorías del objetivo con %s, en el campo', (_, goalCategories, message) => {
+    const result = createPatientSchema.safeParse({ firstName: 'Ana', lastName: 'Diaz', goalCategories });
     expect(result.success).toBe(false);
-    expect(result.error.issues[0].path).toEqual(['goalCategory']);
+    expect(result.error.issues[0].path[0]).toBe('goalCategories');
+    expect(result.error.issues[0].message).toBe(message);
+  });
+
+  it('acepta el estado fisiológico con sus fechas: el embarazo con fecha probable de parto futura y la lactancia sin fin (T79)', () => {
+    const base = { firstName: 'Ana', lastName: 'Diaz' };
+    const pregnancy = createPatientSchema.parse({
+      ...base,
+      physiologicalState: 'pregnancy',
+      physiologicalStateSince: '2026-08-01',
+      physiologicalStateUntil: '2099-05-08',
+    });
+    expect(pregnancy.physiologicalStateUntil).toEqual(new Date('2099-05-08T00:00:00.000Z'));
+    const lactation = createPatientSchema.parse({ ...base, physiologicalState: 'lactation', physiologicalStateSince: '2026-10-12' });
+    expect(lactation.physiologicalStateUntil).toBeNull();
+    expect(createPatientSchema.parse({ ...base, physiologicalState: '' }).physiologicalState).toBeNull();
+  });
+
+  it.each([
+    ['un estado fuera de la lista', { physiologicalState: 'menopausia', physiologicalStateSince: '2026-08-01' }, 'physiologicalState', 'Elegí un estado de la lista'],
+    ['un estado sin inicio', { physiologicalState: 'lactation' }, 'physiologicalStateSince', 'Indicá desde cuándo'],
+    ['un embarazo sin fecha probable de parto', { physiologicalState: 'pregnancy', physiologicalStateSince: '2026-08-01' }, 'physiologicalStateUntil', 'Indicá la fecha probable de parto'],
+    ['un fin anterior al inicio', { physiologicalState: 'lactation', physiologicalStateSince: '2026-08-01', physiologicalStateUntil: '2026-07-01' }, 'physiologicalStateUntil', 'No puede ser anterior a la fecha de inicio'],
+    ['fechas sin estado', { physiologicalStateSince: '2026-08-01' }, 'physiologicalState', 'Elegí el estado al que corresponden las fechas'],
+    ['un inicio futuro', { physiologicalState: 'lactation', physiologicalStateSince: '2099-01-01' }, 'physiologicalStateSince', 'La fecha de inicio no puede ser futura'],
+  ])('rechaza el estado fisiológico con %s, en el campo', (_, fields, path, message) => {
+    const result = createPatientSchema.safeParse({ firstName: 'Ana', lastName: 'Diaz', ...fields });
+    expect(result.success).toBe(false);
+    expect(result.error.issues.map((issue) => [issue.path[0], issue.message])).toContainEqual([path, message]);
   });
 
   it('acepta el equipamiento y los minutos por día, y rechaza minutos no enteros o fuera de rango (T62)', () => {

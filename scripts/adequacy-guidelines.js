@@ -439,8 +439,9 @@ function createGuidelineEvaluator(catalog) {
 
   // blockingItemIds: los ítems con un hallazgo bloqueante, que no cuentan para
   // ninguna pauta (CM-03). pathologies: nombres de las patologías del paciente
-  // (CM-07). goal y goalCategory: su objetivo, en texto y por categoría (CM-08, T61).
-  function evaluate(plan, { blockingItemIds = new Set(), pathologies = [], goal = null, goalCategory = null } = {}) {
+  // (CM-07). goal y goalCategories: su objetivo, en texto y por categoría (CM-08,
+  // T61, T79).
+  function evaluate(plan, { blockingItemIds = new Set(), pathologies = [], goal = null, goalCategories = [] } = {}) {
     const options = plan.meals.flatMap(({ mealType, options: mealOptions }) =>
       mealOptions
         .filter(({ items }) => items.length > 0)
@@ -487,7 +488,7 @@ function createGuidelineEvaluator(catalog) {
       wholeGrainRatio: (meals) => tools.foodRatio(meals, 'cereals', 'whole_grain', NOT_A_CEREAL_PORTION),
     };
 
-    const patient = { pathologies, goal, goalCategory };
+    const patient = { pathologies, goal, goalCategories };
     const results = {};
     for (const guideline of GUIDELINES) {
       if (!APPLIES[sourceOf(guideline.id)](patient)) continue;

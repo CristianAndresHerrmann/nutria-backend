@@ -86,11 +86,24 @@ model Patient {
 
   // Objetivo y referencia subjetiva (RF-03)
   goal             String?
-  // Categoría del objetivo (T61), además del texto: solo los objetivos con pautas
-  // de adecuación documentadas (T57) y "otro". La usa la recuperación del RAG
-  // (T45, T49), que no puede usar el texto libre (RNF-07), y la medición (CM-08).
-  goalCategory     GoalCategory? @map("goal_category")
+  // Categorías del objetivo (T61, T79), además del texto, con selección múltiple
+  // (DA-64). Las usa la recuperación del RAG (T45, T49, T79), que no puede usar el
+  // texto libre (RNF-07), y la medición (CM-08). Vacía: sin dato. CHECK en la
+  // migración (patient_goal_categories_weight_chk): bajar, mantener y subir de peso
+  // se excluyen entre sí.
+  goalCategories   GoalCategory[] @default([]) @map("goal_categories")
   referenceWeight  Decimal? @map("reference_weight") @db.Decimal(5, 2)
+
+  // Estado fisiológico con su período (T79, DA-64): embarazo (desde cuándo y fecha
+  // probable de parto) o lactancia (desde el parto; sin fin, mientras dure). A la
+  // IA viaja solo si está vigente en la fecha de la generación, como categoría de
+  // población, nunca las fechas (RNF-07). CHECKs en la migración:
+  // patient_physiological_state_since_chk (estado y desde van juntos),
+  // patient_physiological_state_until_chk (el fin solo con estado, y no antes del
+  // inicio) y patient_physiological_state_pregnancy_chk (el embarazo lleva fin).
+  physiologicalState      PhysiologicalState? @map("physiological_state")
+  physiologicalStateSince DateTime?           @map("physiological_state_since") @db.Date
+  physiologicalStateUntil DateTime?           @map("physiological_state_until") @db.Date
 
   // Antecedentes y medicación (RF-04). Las patologías diagnosticadas no van acá:
   // son PatientCondition de tipo pathology.
@@ -393,13 +406,27 @@ model FoodCategory {
   @@map("food_category")
 }
 
-// T61. Solo los objetivos con pautas en docs/pautas-de-adecuacion.md (repo raíz);
-// sumar uno requiere sus pautas con fuente (T57).
+// T61, T79 (DA-64). Desde T79 una categoría no necesita pautas propias: sin guía
+// oficial, la recuperación del RAG busca en las guías generales, y el motor de
+// reglas no cambia. Solo bajar de peso tiene pautas (OBE, T57).
 enum GoalCategory {
   lose_weight
+  maintain_weight
+  gain_weight
+  gain_muscle
+  sports_performance
+  improve_habits
   other
 
   @@map("goal_category")
+}
+
+// T79 (DA-64).
+enum PhysiologicalState {
+  pregnancy
+  lactation
+
+  @@map("physiological_state")
 }
 
 enum CookingMethod {

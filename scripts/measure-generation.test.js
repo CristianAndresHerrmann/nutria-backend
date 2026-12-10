@@ -206,7 +206,7 @@ describe('measure-generation — medición de la generación (T41)', () => {
     expect(parseOptions([])).toMatchObject({ iterations: 10, codes: null, goals: [] });
     expect(parseOptions(['--n', '3', '--cases', 'C1,C3'])).toMatchObject({ iterations: 3, codes: ['C1', 'C3'] });
     expect(() => parseOptions(['--n', '0'])).toThrow('--n');
-    expect(() => parseOptions(['--cases', 'C9'])).toThrow('C9');
+    expect(() => parseOptions(['--cases', 'C99'])).toThrow('C99');
     expect(parseOptions(['--label', 'razonamiento-minimal']).label).toBe('razonamiento-minimal');
     expect(() => parseOptions(['--label', 'Con espacios'])).toThrow('--label');
   });
