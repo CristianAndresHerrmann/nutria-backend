@@ -2,6 +2,7 @@ const { categoriesOf } = require('../reglas/catalogIndex');
 const { MEAL_COMPOSITION } = require('../reglas/mealComposition');
 const { groupCategories } = require('../reglas/itemCategories');
 const { prioritizeRecipes } = require('./recipePriority');
+const { populationAt } = require('../../utils/age');
 
 // Contexto mínimo y anonimizado que el backend envía a nutria-ia para generar el
 // plan (IA2, RNF-07; contrato de T33, DA-28). Función pura.
@@ -10,8 +11,10 @@ const { prioritizeRecipes } = require('./recipePriority');
 // del paciente. Lo que no está acá no viaja: nombre, apellido, fecha de
 // nacimiento, contacto, convivencia, responsable, peso, antecedentes, medicación,
 // tratamientos, patrones de ingesta, mediciones, observaciones de las condiciones
-// (texto libre) ni ningún id interno. El servicio es la segunda barrera: rechaza
-// con 422 cualquier campo no declarado.
+// (texto libre) ni ningún id interno. De la fecha de nacimiento y del estado
+// fisiológico viaja solo la población a la fecha (`now`): franja de edad y estado
+// vigente, sin fechas (T79, DA-64). El servicio es la segunda barrera: rechaza con
+// 422 cualquier campo no declarado.
 //
 // Los elementos del catálogo viajan con códigos cortos (G1, A1, R1) en vez de
 // UUID. `codes` traduce cada código a su entidad al resolver la propuesta, y
@@ -118,6 +121,7 @@ function buildGenerationContext({
   allGroups = catalog.groups,
   moderatedRules = [],
   random,
+  now = new Date(),
 }) {
   const groups = withCodes('G', catalog.groups);
   const foods = withCodes('A', catalog.foods);
@@ -129,7 +133,7 @@ function buildGenerationContext({
       conditions,
       moderatedRules,
       goal: patient.goal,
-      goalCategory: patient.goalCategory,
+      goalCategories: patient.goalCategories,
       random,
     }),
   );
@@ -146,7 +150,9 @@ function buildGenerationContext({
     expected_composition: Object.fromEntries(
       mealTypes.filter((mealType) => MEAL_COMPOSITION[mealType]).map((mealType) => [mealType, [...MEAL_COMPOSITION[mealType]]]),
     ),
-    ...compact({ goal: text(patient.goal), goal_category: patient.goalCategory }),
+    ...compact({ goal: text(patient.goal) }),
+    goal_categories: [...(patient.goalCategories ?? [])],
+    population: populationAt(patient, now),
     conditions: conditions.map((condition) => ({ type: condition.type, name: conditionName(condition) })),
     cooking: compact({
       cooks: patient.cooks,

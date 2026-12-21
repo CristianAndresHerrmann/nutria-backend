@@ -44,9 +44,10 @@ function optionalField(schema) {
   }, schema.nullable());
 }
 
-// Fecha AAAA-MM-DD que no puede ser futura (hoy se acepta), parseada a Date en
-// UTC. `label` encabeza los mensajes: "La fecha de nacimiento debe tener...".
-function pastOrTodayDate(label) {
+// Fecha AAAA-MM-DD, parseada a Date en UTC. `label` encabeza los mensajes: "La
+// fecha de nacimiento debe tener...". Con `pastOrToday`, no puede ser futura (hoy
+// se acepta).
+function calendarDate(label, { pastOrToday = false } = {}) {
   return z
     .string(`${label} es obligatoria`)
     .regex(/^\d{4}-\d{2}-\d{2}$/, `${label} debe tener formato AAAA-MM-DD`)
@@ -58,6 +59,7 @@ function pastOrTodayDate(label) {
         ctx.addIssue({ code: 'custom', message: `${label} no es válida` });
         return z.NEVER;
       }
+      if (!pastOrToday) return date;
       // En UTC, igual que el cálculo de edad.
       const now = new Date();
       const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -68,6 +70,8 @@ function pastOrTodayDate(label) {
       return date;
     });
 }
+
+const pastOrTodayDate = (label) => calendarDate(label, { pastOrToday: true });
 
 // Nombre de un ítem de catálogo (grupo, alimento, patología). Los espacios de más
 // se normalizan antes de guardar: "Pan  francés " y "Pan francés" son el mismo
@@ -104,6 +108,7 @@ const catalogIdParamsSchema = z.strictObject({ id: z.guid() });
 module.exports = {
   emptyQuerySchema,
   optionalField,
+  calendarDate,
   pastOrTodayDate,
   catalogName,
   catalogIdParamsSchema,

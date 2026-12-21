@@ -494,7 +494,7 @@ function summarizeRun(generations) {
 // por caso en main: el catálogo indexado, el evaluador de pautas, las patologías
 // del paciente y su perfil de factibilidad. Los ítems con hallazgo bloqueante no
 // cuentan para las pautas (CM-03).
-function evaluateProposal(plan, { catalog, evaluator, pathologies, profile }, { goal = null, goalCategory = null } = {}) {
+function evaluateProposal(plan, { catalog, evaluator, pathologies, profile }, { goal = null, goalCategories = [] } = {}) {
   const blockingItemIds = new Set(
     (plan.findings ?? [])
       .filter(({ severity, optionItemId }) => severity === 'blocking' && optionItemId)
@@ -505,7 +505,7 @@ function evaluateProposal(plan, { catalog, evaluator, pathologies, profile }, { 
     recipeRepeats: recipeRepeats(plan),
     feasibility: feasibility(plan, catalog, profile),
     categoryShares: categoryShares(plan, catalog),
-    guidelines: evaluator.evaluate(plan, { blockingItemIds, pathologies, goal, goalCategory }),
+    guidelines: evaluator.evaluate(plan, { blockingItemIds, pathologies, goal, goalCategories }),
   };
 }
 
@@ -973,8 +973,8 @@ async function generateOnce(apiUrl, token, prisma, own, clinicalCase, iteration,
     // anotado y la propuesta no suma a la validez.
     try {
       const goal = patientGoal ?? clinicalCase.goal;
-      const goalCategory = patientGoal != null ? goalCategoryFor(patientGoal) : clinicalCase.goalCategory;
-      row.evaluation = evaluateProposal(json, clinicalCase.evaluationInputs, { goal, goalCategory });
+      const goalCategories = patientGoal != null ? [goalCategoryFor(patientGoal)] : clinicalCase.goalCategories;
+      row.evaluation = evaluateProposal(json, clinicalCase.evaluationInputs, { goal, goalCategories });
     } catch (error) {
       row.evaluationError = error.message;
     }
@@ -1062,10 +1062,10 @@ async function main() {
       const catalog = indexCatalog(inputs.catalog);
       const patient = await prisma.patient.findUnique({
         where: { id: clinicalCase.patientId },
-        select: { goal: true, goalCategory: true, cooks: true, hasOven: true, hasStovetop: true, hasMicrowave: true, cookingMinutesPerDay: true },
+        select: { goal: true, goalCategories: true, cooks: true, hasOven: true, hasStovetop: true, hasMicrowave: true, cookingMinutesPerDay: true },
       });
       clinicalCase.goal = patient.goal;
-      clinicalCase.goalCategory = patient.goalCategory;
+      clinicalCase.goalCategories = patient.goalCategories;
       clinicalCase.evaluationInputs = {
         catalog,
         evaluator: createGuidelineEvaluator(catalog),
@@ -1092,9 +1092,9 @@ async function main() {
       // round-robin, y el original vuelve aunque la corrida falle.
       const [clinicalCase] = cases;
       // Desde T61 cambia también la categoría, con el criterio de CM-08 para el texto.
-      const setGoal = (goal, goalCategory = goalCategoryFor(goal)) =>
-        prisma.patient.update({ where: { id: clinicalCase.patientId }, data: { goal, goalCategory } });
-      restoreGoal = () => setGoal(clinicalCase.goal, clinicalCase.goalCategory);
+      const setGoal = (goal, goalCategories = [goalCategoryFor(goal)]) =>
+        prisma.patient.update({ where: { id: clinicalCase.patientId }, data: { goal, goalCategories } });
+      restoreGoal = () => setGoal(clinicalCase.goal, clinicalCase.goalCategories);
       console.log(`Experimento de objetivo: ${clinicalCase.code} × ${goals.length} objetivos × ${iterations} contra ${apiUrl}`);
       for (let iteration = 1; iteration <= iterations; iteration += 1) {
         for (const goal of goals) {
@@ -1140,7 +1140,7 @@ async function main() {
         })),
         goalExperiment:
           goals.length > 0
-            ? { case: cases[0].code, goals, originalGoal: cases[0].goal, originalGoalCategory: cases[0].goalCategory }
+            ? { case: cases[0].code, goals, originalGoal: cases[0].goal, originalGoalCategories: cases[0].goalCategories }
             : null,
         account: CASES_ACCOUNT,
         apiUrl,

@@ -6,6 +6,16 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Objetivos múltiples, estado fisiológico y población del paciente** (T79; DA-64). Migraciones `agrega_categorias_de_objetivo` y `agrega_objetivos_multiples_y_estado_fisiologico`.
+  - `GoalCategory` suma `maintain_weight`, `gain_weight`, `gain_muscle`, `sports_performance` e `improve_habits`. `patient.goal_categories` (lista, por defecto vacía) reemplaza a `goal_category`: la migración copia el valor anterior y borra la columna. CHECK `patient_goal_categories_weight_chk`: a lo sumo una entre bajar, mantener y subir de peso.
+  - `patient` suma `physiological_state` (`pregnancy` o `lactation`), `physiological_state_since` y `physiological_state_until`. CHECKs `patient_physiological_state_since_chk` (estado e inicio van juntos), `patient_physiological_state_until_chk` (el fin no es anterior al inicio y no va sin estado) y `patient_physiological_state_pregnancy_chk` (en embarazo, la fecha probable de parto es obligatoria).
+  - Zod (`patient.schema.js`): `goalCategories` sin repetidos y con las de peso excluyentes; el estado con sus fechas, con error por campo. `calendarDate` en `common.schema.js`.
+  - `src/utils/age.js`: `ageBand` (niñez hasta 9 años, adolescencia de 10 a 17, persona mayor desde 60, en constantes), `currentPhysiologicalState` y `populationAt`.
+  - El contexto de la generación manda `goal_categories` y `population` (la franja y el estado vigentes a la fecha de la generación), nunca la fecha de nacimiento ni las del estado (RNF-07). Las pautas OBE (`componentes.js`) aplican si `goalCategories` incluye `lose_weight`; sin categorías, se cae al texto como antes. `recipePriority`, `adequacy-guidelines` y `measure-generation` usan la lista.
+  - Seed: C1 a C8 con categorías según su objetivo, y cuatro casos ficticios nuevos: C9 (persona mayor que quiere subir de peso, con un rechazo y una intolerancia), C10 (embarazo), C11 (lactancia) y C12 (adolescente con rendimiento deportivo). Las fechas de nacimiento y del estado fisiológico de los casos son relativas al día en que corre el seed, así cada caso conserva su edad y su población (las del 10/12/2026) y las mediciones siguen siendo comparables. Una prueba lo verifica con tres fechas distintas.
+  - Copia del contrato de IA (`src/schemas/fixtures/ia.openapi.json`) actualizada: `goal_categories` y `population`.
+  - Pruebas: schema, `age.test.js`, `buildContext.test.js` (sin fechas en el contexto), `adequacy-guidelines.test.js`, los casos del seed contra la matriz de reglas y sus candidatas, y en `app.int.test.js` el alta con las categorías y el estado, los `400` por campo y los rechazos de los CHECK.
+
 - **Modificaciones del profesional antes de aprobar y traza del plan** (T72; DA-62; RF-41, RF-42; RNF-05, RNF-11). Migración `agrega_modificaciones_del_profesional`.
   - La generación guarda en `ai_generation.proposal` (jsonb) la propuesta tal como se creó el borrador: los siete textos, las comidas, las opciones y los ítems resueltos con sus nombres, y el conteo de los hallazgos iniciales (`proposalSnapshot`). CHECK `ai_generation_proposal_chk`: solo en una generación exitosa.
   - La aprobación compara el plan con esa propuesta, o con el plan de origen si es una copia, y escribe una fila en `plan_modification` en la misma transacción: conservados, agregados, quitados y reemplazados, textos editados, citas quitadas, conteo de hallazgos de la línea base y de la aprobación, y el detalle por comida (`src/domain/trazabilidad/planModifications.js`). Un plan generado antes de T72 queda con línea base `unavailable`, sin conteos. El repositorio rechaza aprobar sin el registro. CHECK `plan_modification_baseline_chk` y `plan_modification_counts_chk`; `UNIQUE (plan_id)`.
@@ -139,15 +149,22 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 - **El objetivo del paciente viaja a nutria-ia** en el campo `goal` del contexto, con el filtro de datos identificatorios y el tope de los demás textos libres. Requiere la versión de nutria-ia que declara el campo: se despliega primero nutria-ia.
 - El filtro por grupo de alimentos comparte la resolución de descendientes entre los servicios de nutricionista y administrador. Conserva el resultado vacío para grupos inexistentes y no carga grupos sin filtro. Pruebas de caracterización de filtros y propagación HTTP de errores, sin cambios en contratos ni reglas clínicas.
 
+### Fixed
+
+- **Pruebas inestables** (T85).
+  - La prueba del límite de generaciones (`src/app.test.js`) fija su propio límite. Antes generaba tantos planes como dijera `PLAN_GENERATION_RATE_LIMIT_MAX`, y con el valor alto que se usa para medir superaba los 5 s y fallaba siempre.
+  - La prueba del seed (`scripts/seed.int.test.js`) tiene un tope propio de 90 s, y de 30 s por cada corrida del seed. Con los 15 s de la suite fallaba a veces por tiempo.
+
 ### Removed
 
 - `docker-compose.staging.yml` deja de pasarle `VITE_ENV_LABEL` al build del frontend, que ya no muestra el aviso de entorno de prueba.
 
 ### Security
 
-- Dependencias actualizadas para que `npm audit --audit-level=high` de la CI vuelva a pasar, después de dos advisories nuevos:
+- Dependencias actualizadas para que `npm audit --audit-level=high` de la CI vuelva a pasar, después de advisories nuevos:
   - `cross-spawn` 7.1.2 (crítico, GHSA-ghv9-86vm-4v8m), dependencia transitiva de `swagger-jsdoc`. Dentro de su rango: solo cambia el lockfile.
   - `effect` 3.22.6 (alto, GHSA-7589-6fvf-x4pw), con un `overrides`. `@prisma/config` 6.19.3 fija la 3.21.0, y la salida que propone npm es bajar a Prisma 6.12. Es un cambio menor dentro de la 3.x. Sacar el override cuando se suba de Prisma, igual que el de `deepmerge-ts`.
+  - `vite` 8.4.4 (crítico, GHSA-p4f5-76q4-ffq7), dependencia de `vitest`, solo de desarrollo, y `semver` 7.8.6 (moderado, GHSA-rfgr-cjwv-66j6), de `jsonwebtoken` (T85). Dentro de sus rangos: solo cambia el lockfile.
   - Siguen 3 advisories moderados de `glob` y `minimatch` (vía `swagger-jsdoc`). No frenan la CI, y la única salida de npm es bajar `swagger-jsdoc` a 6.2.8.
 
 ## [0.0.3] - 2026-11-01
