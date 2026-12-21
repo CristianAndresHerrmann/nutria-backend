@@ -142,15 +142,22 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 - **El objetivo del paciente viaja a nutria-ia** en el campo `goal` del contexto, con el filtro de datos identificatorios y el tope de los demás textos libres. Requiere la versión de nutria-ia que declara el campo: se despliega primero nutria-ia.
 - El filtro por grupo de alimentos comparte la resolución de descendientes entre los servicios de nutricionista y administrador. Conserva el resultado vacío para grupos inexistentes y no carga grupos sin filtro. Pruebas de caracterización de filtros y propagación HTTP de errores, sin cambios en contratos ni reglas clínicas.
 
+### Fixed
+
+- **Pruebas inestables** (T85).
+  - La prueba del límite de generaciones (`src/app.test.js`) fija su propio límite. Antes generaba tantos planes como dijera `PLAN_GENERATION_RATE_LIMIT_MAX`, y con el valor alto que se usa para medir superaba los 5 s y fallaba siempre.
+  - La prueba del seed (`scripts/seed.int.test.js`) tiene un tope propio de 90 s, y de 30 s por cada corrida del seed. Con los 15 s de la suite fallaba a veces por tiempo.
+
 ### Removed
 
 - `docker-compose.staging.yml` deja de pasarle `VITE_ENV_LABEL` al build del frontend, que ya no muestra el aviso de entorno de prueba.
 
 ### Security
 
-- Dependencias actualizadas para que `npm audit --audit-level=high` de la CI vuelva a pasar, después de dos advisories nuevos:
+- Dependencias actualizadas para que `npm audit --audit-level=high` de la CI vuelva a pasar, después de advisories nuevos:
   - `cross-spawn` 7.1.2 (crítico, GHSA-ghv9-86vm-4v8m), dependencia transitiva de `swagger-jsdoc`. Dentro de su rango: solo cambia el lockfile.
   - `effect` 3.22.6 (alto, GHSA-7589-6fvf-x4pw), con un `overrides`. `@prisma/config` 6.19.3 fija la 3.21.0, y la salida que propone npm es bajar a Prisma 6.12. Es un cambio menor dentro de la 3.x. Sacar el override cuando se suba de Prisma, igual que el de `deepmerge-ts`.
+  - `vite` 8.4.4 (crítico, GHSA-p4f5-76q4-ffq7), dependencia de `vitest`, solo de desarrollo, y `semver` 7.8.6 (moderado, GHSA-rfgr-cjwv-66j6), de `jsonwebtoken` (T85). Dentro de sus rangos: solo cambia el lockfile.
   - Siguen 3 advisories moderados de `glob` y `minimatch` (vía `swagger-jsdoc`). No frenan la CI, y la única salida de npm es bajar `swagger-jsdoc` a 6.2.8.
 
 ## [0.0.3] - 2026-11-01
