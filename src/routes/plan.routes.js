@@ -164,6 +164,46 @@ router.get(
 
 /**
  * @openapi
+ * /patients/{id}/plans/{planId}/trace:
+ *   get:
+ *     tags: [Planes]
+ *     summary: Obtiene la traza del plan
+ *     description: >
+ *       Trazabilidad del plan (RF-41, RNF-11), aparte del plan porque el editor no la usa. `generation`
+ *       es la generación asistida que lo produjo: el contexto anonimizado que se envió al servicio de
+ *       IA, la respuesta cruda, la recuperación del corpus, la validación de la propuesta tal como
+ *       llegó y la foto de la propuesta con la que se creó el borrador (`null` en un plan copiado de
+ *       otro). `modification` es el registro de lo que cambió el profesional antes de aprobar,
+ *       calculado en la aprobación (`null` mientras el plan es un borrador): contra la propuesta de la
+ *       generación, contra el plan de origen si es una copia (RF-42), o sin línea base si el plan se
+ *       generó antes de que se guardara la propuesta. Un plan de otro nutricionista o de otro paciente
+ *       responde 404, igual que uno inexistente.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/PatientId'
+ *       - $ref: '#/components/parameters/PlanId'
+ *     responses:
+ *       '200':
+ *         description: Traza del plan
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/PlanTrace' }
+ *       '400': { $ref: '#/components/responses/UnknownQueryParam' }
+ *       '401': { $ref: '#/components/responses/UnauthorizedError' }
+ *       '403': { $ref: '#/components/responses/ForbiddenRole' }
+ *       '404': { $ref: '#/components/responses/PlanNotFound' }
+ *       '500': { $ref: '#/components/responses/InternalError' }
+ */
+router.get(
+  '/patients/:id/plans/:planId/trace',
+  requireNutritionist,
+  validate({ params: planParamsSchema, query: emptyQuerySchema }, byPlan),
+  planController.getPlanTrace,
+);
+
+/**
+ * @openapi
  * /patients/{id}/plans/{planId}:
  *   put:
  *     tags: [Planes]
@@ -223,8 +263,10 @@ router.put(
  *       patologías, alergias, intolerancias ni medicación registradas, exige
  *       `confirmMissingClinicalData: true` y registra la fecha de la confirmación (RF-45); sin ella,
  *       400 en ese campo. Registra la fecha de aprobación (RF-53). El plan aprobado queda inmutable
- *       (RF-42), con los hallazgos del momento de la aprobación. Un plan ya aprobado, o editado
- *       mientras se aprobaba, responde 409.
+ *       (RF-42), con los hallazgos del momento de la aprobación. En la misma operación registra lo
+ *       que cambió el profesional respecto de la propuesta de la IA o del plan de origen (RF-41),
+ *       consultable en la traza del plan. Un plan ya aprobado, o editado mientras se aprobaba,
+ *       responde 409.
  *     security:
  *       - bearerAuth: []
  *     parameters:

@@ -1,4 +1,5 @@
 const { FindingType, MealType } = require('@prisma/client');
+const { modifiedItemRatio } = require('../domain/trazabilidad/planModifications');
 
 const MEAL_ORDER = Object.values(MealType);
 
@@ -66,4 +67,16 @@ function serializePlan(plan) {
   };
 }
 
-module.exports = { serializePlan };
+// La traza del plan (RF-41, RNF-11; T72): la generación que lo produjo (null en
+// una copia) y el registro de las modificaciones del profesional (null en un
+// borrador), con la proporción de ítems modificados calculada.
+function serializePlanTrace({ id, status, aiGenerations = [], modification = null }) {
+  return {
+    planId: id,
+    status,
+    generation: aiGenerations[0] ?? null,
+    modification: modification && { ...modification, modifiedItemRatio: modifiedItemRatio(modification) },
+  };
+}
+
+module.exports = { serializePlan, serializePlanTrace };

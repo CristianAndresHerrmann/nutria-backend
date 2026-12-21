@@ -1,4 +1,4 @@
-const { serializePlan } = require('./plan.serializer');
+const { serializePlan, serializePlanTrace } = require('./plan.serializer');
 
 describe('plan.serializer', () => {
   it('no expone el nutricionista y deja el resumen de la última generación en generation', () => {
@@ -92,5 +92,38 @@ describe('plan.serializer — orden de los hallazgos', () => {
     const { findings: sorted } = serializePlan({ ...PLAN, findings });
 
     expect(sorted.map(({ id }) => id)).toEqual(['a', 'b', 'huerfano']);
+  });
+});
+
+describe('plan.serializer — traza del plan (T72)', () => {
+  it('deja la generación y el registro con la proporción de ítems modificados', () => {
+    const generation = { id: 'gen-1', provider: 'fake', rawResponse: '{}' };
+    const modification = { baseline: 'ai_generation', baselineItemCount: 8, removedItemCount: 1, replacedItemCount: 1 };
+
+    expect(serializePlanTrace({ id: 'plan-1', status: 'approved', aiGenerations: [generation], modification })).toEqual({
+      planId: 'plan-1',
+      status: 'approved',
+      generation,
+      modification: { ...modification, modifiedItemRatio: 0.25 },
+    });
+  });
+
+  it('una copia en borrador no tiene generación ni registro', () => {
+    expect(serializePlanTrace({ id: 'plan-2', status: 'draft', aiGenerations: [], modification: null })).toEqual({
+      planId: 'plan-2',
+      status: 'draft',
+      generation: null,
+      modification: null,
+    });
+  });
+
+  it('un registro sin línea base tiene la proporción en null', () => {
+    const { modification } = serializePlanTrace({
+      id: 'plan-1',
+      status: 'approved',
+      aiGenerations: [],
+      modification: { baseline: 'unavailable', baselineItemCount: null },
+    });
+    expect(modification.modifiedItemRatio).toBeNull();
   });
 });

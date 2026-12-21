@@ -4,6 +4,7 @@ const patientRepository = require('../repositories/patient.repository');
 const recommendationRepository = require('../repositories/recommendation.repository');
 const planValidationService = require('./planValidation.service');
 const { createPlanGenerationService } = require('./planGeneration.service');
+const planService = require('./plan.service');
 const { prisma, createCatalog, createTenant } = require('../test/integration');
 
 // La generación con los repositorios reales y Postgres: solo el cliente de IA es un
@@ -98,6 +99,36 @@ describe('generación del plan — candidatas reales por nutricionista (RNF-05)'
 
     const trace = await prisma.aiGeneration.findFirstOrThrow({ where: { planId: plan.id } });
     expect(JSON.stringify(trace.contextSent)).not.toContain('Receta privada de la primera cuenta');
+  });
+
+  it('la traza guarda la foto de la propuesta, y aprobar sin cambios registra una diferencia vacía (T72)', async () => {
+    const { service } = setup();
+
+    const plan = await service.generate(second.patient.id, second.nutritionist.id, LUNCH);
+
+    const trace = await prisma.aiGeneration.findFirstOrThrow({ where: { planId: plan.id } });
+    const items = trace.proposal.meals[0].options.flatMap((option) => option.items);
+    expect(items.map(({ type, recipeName }) => [type, recipeName]).sort()).toEqual([
+      ['recipe', 'Receta común ficticia'],
+      ['recipe', 'Receta privada de la segunda cuenta'],
+    ]);
+    expect(trace.proposal.fields.introduction).toBe('Introducción ficticia');
+
+    // El paciente de prueba no tiene condiciones ni medicación (RF-45).
+    await planService.approve(second.patient.id, plan.id, second.nutritionist.id, { confirmMissingClinicalData: true });
+
+    const modification = await prisma.planModification.findUniqueOrThrow({ where: { planId: plan.id } });
+    expect(modification).toMatchObject({
+      baseline: 'ai_generation',
+      aiGenerationId: trace.id,
+      baselineItemCount: 2,
+      keptItemCount: 2,
+      addedItemCount: 0,
+      removedItemCount: 0,
+      replacedItemCount: 0,
+      editedTextFields: [],
+      summary: { meals: [] },
+    });
   });
 
   it('un paciente de otra cuenta da 404 y no llama a la IA', async () => {

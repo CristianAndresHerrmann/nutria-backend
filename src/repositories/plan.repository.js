@@ -1,4 +1,4 @@
-const { PlanStatus } = require('@prisma/client');
+const { AiGenerationResult, PlanStatus } = require('@prisma/client');
 const prisma = require('../lib/prisma');
 
 // El plan completo, en el orden en que se muestra: las comidas en el orden del
@@ -60,6 +60,53 @@ const PLAN_SUMMARY_SELECT = {
   updatedAt: true,
 };
 
+// La traza de un plan (RF-41, RNF-11): su generación completa, con el contexto
+// enviado, la respuesta cruda, la recuperación y la foto de la propuesta, y el
+// registro de las modificaciones del profesional (T72). Un plan tiene a lo sumo
+// una generación: solo las exitosas se vinculan con el plan (DA-31).
+const PLAN_TRACE_SELECT = {
+  id: true,
+  status: true,
+  aiGenerations: {
+    orderBy: { generatedAt: 'desc' },
+    take: 1,
+    select: {
+      id: true,
+      provider: true,
+      model: true,
+      templateVersion: true,
+      contextSent: true,
+      rawResponse: true,
+      durationMs: true,
+      inputTokens: true,
+      outputTokens: true,
+      reasoningTokens: true,
+      result: true,
+      validationResult: true,
+      retrievalStatus: true,
+      retrieval: true,
+      proposal: true,
+      generatedAt: true,
+    },
+  },
+  modification: {
+    select: {
+      baseline: true,
+      aiGenerationId: true,
+      baselineItemCount: true,
+      keptItemCount: true,
+      addedItemCount: true,
+      removedItemCount: true,
+      replacedItemCount: true,
+      editedTextFields: true,
+      removedCitationCount: true,
+      findings: true,
+      summary: true,
+      recordedAt: true,
+    },
+  },
+};
+
 // Como en patient.repository: Prisma ignora un filtro undefined, y un where
 // { id, nutritionistId: undefined } buscaría planes de cualquier nutricionista.
 // Se corta acá con un 500 en vez de devolver datos de otro.
@@ -102,6 +149,14 @@ function assertExpectedUpdatedAt(expectedUpdatedAt) {
   }
 }
 
+// Cada aprobación deja su registro de modificaciones (RF-41, T72): aprobar sin
+// él es un error de programación, no un caso a tolerar.
+function assertModification(modification) {
+  if (!modification || typeof modification.baseline !== 'string') {
+    throw new Error('plan.repository: aprobación sin registro de modificaciones');
+  }
+}
+
 function mealCreateData({ id, mealType, instructions, options }) {
   return {
     id,
@@ -137,6 +192,50 @@ function createPlanRepository({ prisma: client }) {
   function findByIdForPatient(id, patientId, nutritionistId, db = client) {
     assertNutritionistId(nutritionistId);
     return db.plan.findFirst({ where: { id, patientId, nutritionistId }, include: PLAN_INCLUDE });
+  }
+
+  // La traza del plan (RF-41, RNF-11; T72): null si el plan no es de este
+  // nutricionista y de este paciente.
+  function findTraceForPatient(id, patientId, nutritionistId) {
+    assertNutritionistId(nutritionistId);
+    return client.plan.findFirst({ where: { id, patientId, nutritionistId }, select: PLAN_TRACE_SELECT });
+  }
+
+  // Contra qué se comparan las modificaciones al aprobar (T72, DA-62): la foto
+  // de la propuesta de la generación del plan y el plan de origen completo, si
+  // es una copia (está aprobado, así que no cambia), más las citas quitadas.
+  // Las dos fuentes son inmutables y la aprobación verifica que el borrador no
+  // cambió, así que no hace falta leerlas dentro de la transacción. null si el
+  // plan no es de este nutricionista y de este paciente.
+  function findModificationBaseline(id, patientId, nutritionistId) {
+    assertNutritionistId(nutritionistId);
+    return loadModificationBaseline(id, patientId, nutritionistId);
+  }
+
+  async function loadModificationBaseline(id, patientId, nutritionistId) {
+    const plan = await client.plan.findFirst({
+      where: { id, patientId, nutritionistId },
+      select: {
+        previousPlanId: true,
+        aiGenerations: {
+          where: { result: AiGenerationResult.success },
+          orderBy: { generatedAt: 'desc' },
+          take: 1,
+          select: { id: true, proposal: true },
+        },
+        _count: { select: { citations: { where: { removedAt: { not: null } } } } },
+      },
+    });
+    if (!plan) return null;
+
+    const previousPlan = plan.previousPlanId
+      ? await findByIdForPatient(plan.previousPlanId, patientId, nutritionistId)
+      : null;
+    return {
+      aiGeneration: plan.aiGenerations[0] ?? null,
+      previousPlan,
+      removedCitationCount: plan._count.citations,
+    };
   }
 
   // Borrador generado por la IA (T37): el plan, su contenido, los hallazgos de
@@ -203,10 +302,16 @@ function createPlanRepository({ prisma: client }) {
   // dueño, el estado y la fecha de modificación que leyó el servicio: un plan
   // ajeno, ya aprobado o editado mientras tanto afecta 0 filas y no se toca
   // nada. El registro de las modificaciones del profesional (RF-41, T72) se
-  // escribe en esta misma transacción.
-  function approve(id, patientId, nutritionistId, { findings, expectedUpdatedAt, missingDataConfirmed = false }) {
+  // escribe en esta misma transacción: sin aprobación no queda registro.
+  function approve(
+    id,
+    patientId,
+    nutritionistId,
+    { findings, expectedUpdatedAt, missingDataConfirmed = false, modification },
+  ) {
     assertNutritionistId(nutritionistId);
     assertExpectedUpdatedAt(expectedUpdatedAt);
+    assertModification(modification);
     return client.$transaction(async (tx) => {
       const approvedAt = new Date();
       const { count } = await tx.plan.updateMany({
@@ -223,6 +328,7 @@ function createPlanRepository({ prisma: client }) {
       if (findings.length > 0) {
         await tx.finding.createMany({ data: findings.map((finding) => ({ ...finding, planId: id })) });
       }
+      await tx.planModification.create({ data: { ...modification, planId: id } });
       return findByIdForPatient(id, patientId, nutritionistId, tx);
     });
   }
@@ -293,6 +399,8 @@ function createPlanRepository({ prisma: client }) {
   return {
     findAllForPatient,
     findByIdForPatient,
+    findTraceForPatient,
+    findModificationBaseline,
     createGenerated,
     createCopy,
     approve,
