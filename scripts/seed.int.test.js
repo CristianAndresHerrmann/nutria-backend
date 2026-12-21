@@ -7,6 +7,11 @@ const { COMMON_RECIPES } = require('./seed-data/recipes');
 const { PRIVATE_RECIPES, CONTROL_RECIPES } = require('./seed-data/private-recipes');
 const recipes = require('../src/repositories/recipe.repository');
 
+// La prueba corre el seed completo dos veces (unos 13 s en total): necesita más que
+// el testTimeout de 15 s de la suite.
+const SEED_TIMEOUT_MS = 30_000;
+const TEST_TIMEOUT_MS = 90_000;
+
 it('el seed corre sin JWT_SECRET, revoca las sesiones de sus cuentas al volver a ejecutarlo y conserva los casos clínicos y las reglas', async () => {
   expect(await prisma.nutritionist.count()).toBe(0);
   const seedEnv = { ...process.env, NODE_ENV: 'development', SEED_PASSWORD: 'Integration-ficticia-123!' };
@@ -14,7 +19,7 @@ it('el seed corre sin JWT_SECRET, revoca las sesiones de sus cuentas al volver a
   execFileSync(process.execPath, ['scripts/seed.js'], {
     env: seedEnv,
     stdio: 'pipe',
-    timeout: 15000,
+    timeout: SEED_TIMEOUT_MS,
   });
   expect(await prisma.nutritionist.count()).toBe(2);
   const owners = await prisma.nutritionist.findMany({ include: { patients: true } });
@@ -35,7 +40,7 @@ it('el seed corre sin JWT_SECRET, revoca las sesiones de sus cuentas al volver a
     data: { pathologyId: diabetes.id, title: 'Recomendación ficticia de la prueba', text: 'Texto ficticio.' },
   });
 
-  execFileSync(process.execPath, ['scripts/seed.js'], { env: seedEnv, stdio: 'pipe', timeout: 15000 });
+  execFileSync(process.execPath, ['scripts/seed.js'], { env: seedEnv, stdio: 'pipe', timeout: SEED_TIMEOUT_MS });
 
   const updated = await prisma.nutritionist.findMany({ orderBy: { id: 'asc' } });
   expect(updated.map(({ id }) => id)).toEqual(owners.map(({ id }) => id).sort());
@@ -74,4 +79,4 @@ it('el seed corre sin JWT_SECRET, revoca las sesiones de sus cuentas al volver a
 
   expect(await visibleNames(first)).toEqual(expect.arrayContaining(ownNames));
   expect((await visibleNames(second)).filter((name) => ownNames.includes(name))).toEqual([]);
-});
+}, TEST_TIMEOUT_MS);

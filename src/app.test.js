@@ -1,3 +1,9 @@
+// El límite de generaciones se fija antes de cargar la app: config/env.js lee el
+// entorno una sola vez, y la prueba no puede depender del .env (al medir se sube).
+const PLAN_GENERATION_LIMIT = 3;
+process.env.PLAN_GENERATION_RATE_LIMIT_MAX = String(PLAN_GENERATION_LIMIT);
+process.env.PLAN_GENERATION_RATE_LIMIT_WINDOW_MS = String(60 * 60 * 1000);
+
 const jwt = require('jsonwebtoken');
 const app = require('./app');
 const patientService = require('./services/patient.service');
@@ -14,7 +20,6 @@ const nutritionistAccountService = require('./services/nutritionistAccount.servi
 const foodAdminService = require('./services/foodAdmin.service');
 const planGenerationService = require('./services/planGeneration.service');
 const planService = require('./services/plan.service');
-const config = require('./config/env');
 const nutritionistRepository = require('./repositories/nutritionist.repository');
 const openapiSpec = require('./docs/openapi');
 const { FORBIDDEN_ROLE_MESSAGE } = require('./middlewares/auth');
@@ -1412,14 +1417,14 @@ describe('POST /patients/:id/plans/generate — límite de generaciones por nutr
     });
     expectUniformError(invalid, 400, 'VALIDATION_ERROR');
 
-    for (let index = 0; index < config.planGenerationRateLimitMax; index += 1) {
+    for (let index = 0; index < PLAN_GENERATION_LIMIT; index += 1) {
       expect((await generate('nutri-limite-a')).status).toBe(201);
     }
 
     const blocked = await generate('nutri-limite-a');
     expectUniformError(blocked, 429, 'GENERATION_RATE_LIMITED');
     expect(blocked.json.error.details.retryAfterSeconds).toBeGreaterThan(0);
-    expect(generateSpy).toHaveBeenCalledTimes(config.planGenerationRateLimitMax);
+    expect(generateSpy).toHaveBeenCalledTimes(PLAN_GENERATION_LIMIT);
 
     expect((await generate('nutri-limite-b')).status).toBe(201);
     expect(generateSpy).toHaveBeenLastCalledWith(PATIENT_ID, 'nutri-limite-b', expect.anything());
