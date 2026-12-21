@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="515" height="468" viewBox="0 0 515 468" font-family="sans-serif" fill="#12221c">
+  <title>Método del plato</title>
+  <desc>Plato del almuerzo y la cena: la mitad con verduras, un cuarto con proteínas y un cuarto con hidratos de carbono. Al costado, fruta, agua segura y aceite. Dibujo propio, sin material de terceros. Proporciones y grupos: Ministerio de Salud de la Nación, GPC de diabetes mellitus tipo 2 (2019), pp. 248-249; GPC de obesidad, versión breve (2023), p. 33; GAPA (2016), pp. 26 y 227.</desc>
+
+  <text x="257.5" y="24" font-size="22" font-weight="bold" fill="#006e4e" text-anchor="middle">Método del plato</text>
+  <text x="257.5" y="43" font-size="12" fill="#586f66" text-anchor="middle">Almuerzo y cena</text>
+
+  <g id="plato">
+    <circle cx="257.5" cy="194" r="134" fill="#ffffff" stroke="#c6d5ce" stroke-width="2"/>
+    <path d="M255 78 A116 116 0 0 0 255 310 Z" fill="#dcefd9"/>
+    <path d="M260 78 A116 116 0 0 1 373.5 191.5 L260 191.5 Z" fill="#fbe1d2"/>
+    <path d="M260 196.5 L373.5 196.5 A116 116 0 0 1 260 310 Z" fill="#fdefc3"/>
+  </g>
+
+  <g id="verduras">
+    <g transform="translate(208 122)">
+      <path d="M0 30 C-12 32 -20 24 -22 16 C-31 13 -32 2 -26 -3 C-29 -13 -19 -21 -11 -18 C-7 -27 7 -27 11 -18 C20 -21 29 -12 26 -3 C32 3 30 13 22 16 C20 25 12 32 0 30 Z" fill="#6fb45c"/>
+      <path d="M0 24 C-9 25 -14 19 -15 12 C-21 8 -20 0 -15 -3 C-15 -11 -7 -14 -3 -11 C3 -16 13 -11 13 -4 C20 0 19 9 14 12 C13 20 8 25 0 24 Z" fill="#93cd7c"/>
+      <path d="M0 28 L0 -10 M0 16 L-11 6 M0 16 L11 6 M0 6 L-8 -3 M0 6 L8 -3" fill="none" stroke="#dcefd9" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(176 183)">
+      <circle cx="0" cy="0" r="20" fill="#d8432f"/>
+      <circle cx="0" cy="0" r="16" fill="#ee7360"/>
+      <path d="M0 -13 C6 -13 10 -9 11 -4 L2 -2 Z M12 2 C12 7 8 12 3 13 L2 3 Z M-3 13 C-8 12 -12 7 -12 2 L-2 3 Z M-11 -4 C-10 -9 -6 -13 -2 -13 L-2 -2 Z" fill="#d8432f"/>
+      <path d="M5 -8 L6 -7 M7 7 L6 8 M-7 7 L-6 8 M-6 -8 L-5 -7" stroke="#fbe6a8" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(226 191) rotate(18)">
+      <path d="M-3 -26 C-10 -36 -9 -42 -6 -44 C-3 -40 -2 -36 -1 -30 C-1 -40 2 -46 5 -47 C7 -42 5 -34 2 -28 C7 -35 12 -37 14 -36 C13 -31 9 -27 4 -25 Z" fill="#4f9a45"/>
+      <path d="M-9 -22 C-8 -28 9 -28 10 -22 C10 -6 5 16 1 27 C0 29 -2 29 -2 27 C-6 14 -10 -6 -9 -22 Z" fill="#ef8a2b"/>
+      <path d="M-8 -14 L-2 -13 M9 -8 L4 -7 M-6 0 L-1 1 M5 8 L1 9" stroke="#cf6d16" stroke-width="1.5" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(213 262)">
+      <path d="M-6 2 L-16 -8 L-10 -12 L0 -4 L9 -13 L15 -8 L7 3 C6 10 7 15 9 20 C4 24 -4 24 -9 20 C-7 14 -6 9 -6 2 Z" fill="#a4cf85"/>
+      <circle cx="-19" cy="-12" r="10" fill="#3f8a3c"/>
+      <circle cx="18" cy="-13" r="10" fill="#3f8a3c"/>
+      <circle cx="-8" cy="-21" r="11" fill="#4c9b47"/>
+      <circle cx="8" cy="-22" r="11" fill="#4c9b47"/>
+      <circle cx="0" cy="-12" r="10" fill="#5aab54"/>
+      <path d="M-20 -15 L-20 -15 M-9 -25 L-9 -25 M8 -26 L8 -26 M19 -16 L19 -16 M0 -14 L0 -14 M-3 -21 L-3 -21 M13 -20 L13 -20 M-14 -18 L-14 -18" stroke="#8fcf86" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(167 235)">
+      <circle cx="0" cy="0" r="14" fill="#d8432f"/>
+      <path d="M0 -10 L2 -15 L4 -10 L9 -11 L6 -7 L8 -3 L2 -5 L-3 -3 L-2 -7 L-6 -10 Z" fill="#4f9a45"/>
+      <path d="M-9 0 C-9 4 -7 7 -4 9" fill="none" stroke="#f3978a" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <g id="proteinas">
+    <g transform="translate(299 126) rotate(-38)">
+      <path d="M20 -5 L40 -5 C41 -11 50 -11 50 -4 C56 -2 55 6 49 5 C48 11 40 10 40 5 L20 5 Z" fill="#fffaf0" stroke="#d9c8ac" stroke-width="1"/>
+      <path d="M-26 0 C-27 -17 -10 -23 4 -18 C15 -14 21 -8 29 -6 L29 6 C21 8 15 14 4 18 C-10 23 -25 17 -26 0 Z" fill="#c0732e"/>
+      <path d="M-19 -3 C-17 -12 -8 -15 1 -13" fill="none" stroke="#e3a367" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(331 164) rotate(12)">
+      <ellipse cx="0" cy="0" rx="23" ry="17" fill="#ffffff" stroke="#e2cdbf" stroke-width="1"/>
+      <circle cx="-3" cy="0" r="9.5" fill="#f5b52e"/>
+      <path d="M-8 -2 C-7 -5 -5 -6 -3 -6" fill="none" stroke="#fbd98a" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <g id="hidratos">
+    <g transform="translate(317 222)">
+      <path d="M-36 14 C-36 -6 -18 -17 0 -17 C18 -17 36 -6 36 14 C36 20 -36 20 -36 14 Z" fill="#fffdf5" stroke="#dcca92" stroke-width="1"/>
+      <path d="M-27 9 L-22 7 M-20 0 L-16 -3 M-15 11 L-10 12 M-9 -8 L-4 -7 M-7 3 L-2 1 M0 11 L5 9 M3 -10 L8 -9 M7 1 L11 4 M14 -5 L18 -2 M15 11 L20 12 M22 4 L26 7 M-29 14 L-26 14 M28 13 L30 11 M-12 -3 L-11 -1" stroke="#d6bf7b" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(287 271)">
+      <path d="M-19 3 C-21 -11 -8 -17 3 -15 C15 -13 22 -4 19 7 C16 17 2 18 -7 16 C-14 14 -18 10 -19 3 Z" fill="#c99a56"/>
+      <path d="M-10 -4 L-9 -4 M2 -8 L3 -8 M9 1 L10 1 M-4 6 L-3 6 M4 10 L5 10" stroke="#96692c" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(323 263)">
+      <ellipse cx="0" cy="0" rx="15" ry="11" fill="#c99a56"/>
+      <ellipse cx="0" cy="-1" rx="12.5" ry="8.5" fill="#fbe08f"/>
+    </g>
+  </g>
+
+  <g id="referencias" fill="none" stroke="#8fa79d" stroke-width="1">
+    <path d="M112 190 L146 190"/>
+    <path d="M364 130 L402 118"/>
+    <path d="M364 252 L402 244"/>
+  </g>
+
+  <g font-size="10">
+    <text x="108" y="178" font-size="15" font-weight="bold" fill="#2f6f2c" text-anchor="end">Verduras</text>
+    <text x="108" y="193" font-size="11" font-weight="bold" text-anchor="end">la mitad del plato</text>
+    <text x="108" y="208" text-anchor="end">de todo tipo y color</text>
+
+    <text x="406" y="106" font-size="15" font-weight="bold" fill="#9a4413">Proteínas</text>
+    <text x="406" y="121" font-size="11" font-weight="bold">un cuarto del plato</text>
+    <text x="406" y="136">carnes, huevo</text>
+    <text x="406" y="148">o quesos magros</text>
+
+    <text x="406" y="216" font-size="15" font-weight="bold" fill="#7a5a00">Hidratos</text>
+    <text x="406" y="232" font-size="15" font-weight="bold" fill="#7a5a00">de carbono</text>
+    <text x="406" y="247" font-size="11" font-weight="bold">un cuarto del plato</text>
+    <text x="406" y="262">legumbres, cereales,</text>
+    <text x="406" y="274">pastas, papa, batata,</text>
+    <text x="406" y="286">choclo o mandioca</text>
+  </g>
+
+  <g id="acompanamiento">
+    <rect x="0.5" y="346" width="514" height="70" rx="12" fill="#f5fcf9" stroke="#d5e1db" stroke-width="1"/>
+    <g transform="translate(44 382)">
+      <path d="M0 -12 C-7 -18 -20 -14 -20 0 C-20 13 -10 22 -4 20 C-1 19 1 19 4 20 C10 22 20 13 20 0 C20 -14 7 -18 0 -12 Z" fill="#c9372c"/>
+      <path d="M0 -12 C0 -18 2 -22 5 -25" fill="none" stroke="#6b4a24" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M4 -18 C8 -26 16 -25 19 -23 C16 -16 10 -15 4 -18 Z" fill="#5aab54"/>
+      <path d="M-13 1 C-13 -5 -10 -8 -7 -9" fill="none" stroke="#ee9087" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <text x="76" y="379" font-size="13" font-weight="bold">Fruta</text>
+    <text x="76" y="393" font-size="10">de postre</text>
+
+    <g transform="translate(200 381)">
+      <path d="M-15 -23 L15 -23 L11 23 L-11 23 Z" fill="#ffffff" stroke="#7fa9bd" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M-13 -10 C-7 -14 -3 -7 3 -10 C7 -12 10 -12 13 -10 L10 21 L-10 21 Z" fill="#a9d8ec"/>
+    </g>
+    <text x="226" y="379" font-size="13" font-weight="bold">Agua segura</text>
+    <text x="226" y="393" font-size="10">para beber</text>
+
+    <g transform="translate(362 381)">
+      <path d="M-5 -26 L5 -26 L5 -14 C5 -9 12 -8 12 0 L12 21 C12 23 11 24 9 24 L-9 24 C-11 24 -12 23 -12 21 L-12 0 C-12 -8 -5 -9 -5 -14 Z" fill="#f3f6e2" stroke="#8b9a3a" stroke-width="1.5"/>
+      <path d="M-10.5 1 L10.5 1 L10.5 21 C10.5 22 10 22.5 9 22.5 L-9 22.5 C-10 22.5 -10.5 22 -10.5 21 Z" fill="#dcc642"/>
+      <rect x="-6" y="-30" width="12" height="6" rx="1.5" fill="#6f7d2b"/>
+    </g>
+    <text x="384" y="379" font-size="13" font-weight="bold">Aceite</text>
+    <text x="384" y="393" font-size="10">crudo, en poca cantidad</text>
+  </g>
+
+  <text x="257.5" y="438" font-size="11" font-weight="bold" text-anchor="middle">Los alimentos dibujados son ejemplos: elegí los de tu plan.</text>
+  <text x="257.5" y="456" font-size="9" fill="#586f66" text-anchor="middle">Basado en guías del Ministerio de Salud de la Nación.</text>
+</svg>
