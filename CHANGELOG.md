@@ -6,6 +6,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Recursos gráficos fijos del plan** (T70; DA-67; RF-33, RF-35). En `src/assets/plan/`, para el PDF de T64.
+  - Ilustración del método del plato y carátula A4, dibujos propios en SVG.
+  - `index.js` exporta los dos SVG y la posición de los campos de la carátula (nutricionista, paciente y fecha).
+  - La carátula no lleva la marca de NutrIA. El nombre de la nutricionista la encabeza y es opcional.
 - **HTTPS en el stack local** (T87). Traefik escucha en el 443 con un certificado de mkcert (`npm run certs` desde `nutria/`, en `traefik/certs/`, sin versionar) y redirige el 80 al 443, como en staging.
   - `CORS_ORIGIN` por defecto, el `servers` del spec y la redirección de `swagger.local.nutria.com` pasan a `https://`. Un `.env` con `CORS_ORIGIN=http://local.nutria.com` hay que actualizarlo.
   - `docker-compose.staging.yml` no monta el certificado local: la configuración resultante de staging no cambia.

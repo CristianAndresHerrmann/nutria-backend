@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="595" height="842" viewBox="0 0 595 842" font-family="sans-serif" fill="#12221c">
+  <title>Carátula del plan alimentario</title>
+  <desc>Dibujo propio, sin material de terceros. No lleva la marca de NutrIA: el plan es del profesional. Los datos se escriben en los campos de index.js; el nombre de la nutricionista va sobre la franja verde y es opcional.</desc>
+
+  <rect x="0" y="0" width="595" height="842" fill="#ffffff"/>
+
+  <g id="fondo">
+    <path d="M0 0 L595 0 L595 262 C470 330 330 214 190 262 C110 290 50 300 0 280 Z" fill="#e9f3ee"/>
+    <path d="M0 0 L595 0 L595 214 C470 286 330 170 190 222 C110 250 50 262 0 240 Z" fill="#006e4e"/>
+    <path d="M0 842 L0 812 C120 790 250 826 380 808 C460 797 530 794 595 804 L595 842 Z" fill="#e9f3ee"/>
+  </g>
+
+  <text x="56" y="414" font-size="34" font-weight="bold" fill="#006e4e">Plan alimentario</text>
+  <rect x="56" y="432" width="64" height="4" rx="2" fill="#006e4e"/>
+
+  <g id="campos" font-size="12" font-weight="bold" fill="#586f66">
+    <text x="56" y="510">Paciente</text>
+    <text x="56" y="600">Fecha</text>
+  </g>
+  <g fill="none" stroke="#c6d5ce" stroke-width="1">
+    <path d="M56 570 L539 570"/>
+    <path d="M56 636 L539 636"/>
+  </g>
+</svg>

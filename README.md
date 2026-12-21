@@ -35,6 +35,7 @@ Organizado por capas:
 - `src/serializers/` — forma de las respuestas de la API.
 - `src/middlewares/` — autenticación, manejo de errores, 404 y demás transversales.
 - `src/docs/` — spec OpenAPI: se genera con `swagger-jsdoc` a partir de los bloques `@openapi` de `src/routes/`, más los componentes reutilizables (schemas, respuestas de error, esquema de seguridad).
+- `src/assets/plan/` — recursos gráficos fijos del PDF del plan (SVG).
 - `src/lib/`, `src/utils/`, `src/config/` — cliente de Prisma, helpers y configuración/variables de entorno.
 - `src/app.js` — configuración de la app de Express (middlewares y rutas).
 - `src/server.js` — punto de entrada, levanta el servidor HTTP.
