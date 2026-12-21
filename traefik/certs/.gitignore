@@ -1,0 +1,3 @@
+# Certificado local de mkcert (`npm run certs` desde nutria/): propio de cada máquina.
+*
+!.gitignore

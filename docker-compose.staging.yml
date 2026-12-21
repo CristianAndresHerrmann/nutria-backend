@@ -25,9 +25,9 @@ services:
       - "--certificatesresolvers.le.acme.email=${ACME_EMAIL:?definir ACME_EMAIL en .env}"
       - "--certificatesresolvers.le.acme.storage=/letsencrypt/acme.json"
       - "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web"
-    ports:
-      - "443:443"
-    volumes:
+    # Sin el certificado de desarrollo que monta el compose normal.
+    volumes: !override
+      - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik_letsencrypt:/letsencrypt
     restart: unless-stopped
 
