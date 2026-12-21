@@ -6,7 +6,7 @@ de reglas clínicas, y además contiene el `docker-compose.yml` que levanta el s
 completo del proyecto.
 
 El contrato de la API (endpoints, parámetros, formas de request y respuesta) se
-consulta en la documentación interactiva: http://swagger.local.nutria.com con el
+consulta en la documentación interactiva: https://swagger.local.nutria.com con el
 stack levantado. Qué cambió en cada iteración se registra en
 [`CHANGELOG.md`](CHANGELOG.md). Ninguna de las dos cosas va en este README.
 
@@ -60,7 +60,7 @@ cp ../nutria-frontend/.env.example ../nutria-frontend/.env
 cp ../nutria-ia/.env.example ../nutria-ia/.env
 ```
 
-Completar `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `BACKEND_DB_USER`, `BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD`, `RAG_DB_LECTURA_PASSWORD` y `JWT_SECRET` con valores propios del entorno local. Las contraseñas de la base van dentro de URLs de conexión: solo letras, dígitos, `-` y `_`. Qué es cada rol: "Bases y roles de Postgres". Si no se define `CORS_ORIGIN`, el backend permite `http://local.nutria.com` y `http://localhost:5173`; solo hace falta configurarlo si el frontend corre en otro origen. Swagger usa el mismo origen que sirve la documentación, así que no necesita sumar su dominio al CORS. `IA_SERVICE_URL` es el hostname interno de Docker con el que el backend alcanza al servicio de IA; ningún navegador lo usa. `IA_TIMEOUT_MS` (opcional: por defecto 3000, igual que en `.env.example`) es cuánto espera el backend al servicio de IA antes de darlo por no disponible. `IA_GENERATION_TIMEOUT_MS` (opcional: si no se define vale 30000) es lo mismo para la generación de un plan, que tarda más; tiene que superar el `AI_PROVIDER_TIMEOUT_SECONDS` de nutria-ia (25 s por defecto). Ninguno de los `.env` se versiona (están excluidos en el `.gitignore` de cada repo); solo se versiona el `.env.example` correspondiente.
+Completar `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `BACKEND_DB_USER`, `BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD`, `RAG_DB_LECTURA_PASSWORD` y `JWT_SECRET` con valores propios del entorno local. Las contraseñas de la base van dentro de URLs de conexión: solo letras, dígitos, `-` y `_`. Qué es cada rol: "Bases y roles de Postgres". Si no se define `CORS_ORIGIN`, el backend permite `https://local.nutria.com` y `http://localhost:5173`; solo hace falta configurarlo si el frontend corre en otro origen. Swagger usa el mismo origen que sirve la documentación, así que no necesita sumar su dominio al CORS. `IA_SERVICE_URL` es el hostname interno de Docker con el que el backend alcanza al servicio de IA; ningún navegador lo usa. `IA_TIMEOUT_MS` (opcional: por defecto 3000, igual que en `.env.example`) es cuánto espera el backend al servicio de IA antes de darlo por no disponible. `IA_GENERATION_TIMEOUT_MS` (opcional: si no se define vale 30000) es lo mismo para la generación de un plan, que tarda más; tiene que superar el `AI_PROVIDER_TIMEOUT_SECONDS` de nutria-ia (25 s por defecto). Ninguno de los `.env` se versiona (están excluidos en el `.gitignore` de cada repo); solo se versiona el `.env.example` correspondiente.
 
 `LOGIN_RATE_LIMIT_MAX` y `LOGIN_RATE_LIMIT_WINDOW_MS` son opcionales: cuántos intentos de login fallidos se aceptan por IP y en qué ventana (por defecto, 10 cada 15 minutos).
 
@@ -101,12 +101,12 @@ Esto levanta seis servicios: `proxy` (Traefik), `frontend`, `backend`, `ia`, `po
 
 | Servicio   | Acceso                  | Descripción |
 |------------|-------------------------|-------------|
-| `frontend` | http://local.nutria.com     | React + Vite |
-| `backend`  | http://api.local.nutria.com | API principal (este repo) |
-| `ia`       | http://ia.local.nutria.com  | Servicio de IA (`/docs` para su Swagger propio, generado por FastAPI) |
-| documentación | http://swagger.local.nutria.com | Swagger UI con los endpoints del `backend` y los del `ia` en un mismo lugar, con un selector arriba a la derecha para cambiar de servicio. La sirve el contenedor del `backend`, no es un servicio aparte, y no se monta cuando `NODE_ENV=production`. |
+| `frontend` | https://local.nutria.com     | React + Vite |
+| `backend`  | https://api.local.nutria.com | API principal (este repo) |
+| `ia`       | https://ia.local.nutria.com  | Servicio de IA (`/docs` para su Swagger propio, generado por FastAPI) |
+| documentación | https://swagger.local.nutria.com | Swagger UI con los endpoints del `backend` y los del `ia` en un mismo lugar, con un selector arriba a la derecha para cambiar de servicio. La sirve el contenedor del `backend`, no es un servicio aparte, y no se monta cuando `NODE_ENV=production`. |
 | `postgres` | localhost:5433 → 5432 en el contenedor | Imagen `pgvector/pgvector:pg16`, con la base operativa y la del corpus del RAG (ver "Bases y roles de Postgres"). No pasa por el proxy porque no es HTTP. |
-| `pgadmin`  | http://db.local.nutria.com  | pgAdmin 4, sin login, con el servidor `NutrIA (local)` ya registrado a partir de las credenciales de `.env`. |
+| `pgadmin`  | https://db.local.nutria.com  | pgAdmin 4, sin login, con el servidor `NutrIA (local)` ya registrado a partir de las credenciales de `.env`. |
 
 > El puerto host de `postgres` se publica en **5433** (no 5432) para no chocar con una instalación local de Postgres que ya pudiera estar corriendo en la máquina. La comunicación entre contenedores (`backend` → `postgres`) sigue usando el puerto interno 5432 y no se ve afectada.
 
@@ -152,7 +152,11 @@ Los dominios `local.nutria.com`, `api.local.nutria.com`, `ia.local.nutria.com`, 
 
 **Linux/macOS** — agregar las mismas líneas a `/etc/hosts` (`sudo nano /etc/hosts`).
 
-Con eso, y el stack levantado, `http://local.nutria.com` sirve el frontend, que a su vez llama a `http://api.local.nutria.com` (configurado en `VITE_API_URL`).
+Con eso, y el stack levantado, `https://local.nutria.com` sirve el frontend, que a su vez llama a `https://api.local.nutria.com` (configurado en `VITE_API_URL`).
+
+### Certificado HTTPS local
+
+El stack local responde por HTTPS, y lo que entra por HTTP se redirige. El certificado lo genera [mkcert](https://github.com/FiloSottile/mkcert), una sola vez por máquina, con `npm run certs` desde `nutria/` (instalación y detalle en el README de esa carpeta, paso 4). Queda en `traefik/certs/`, que no se versiona, y Traefik lo toma de `traefik/tls.yml`. Sin certificado el stack levanta igual, pero el navegador avisa que la conexión no es segura y el frontend no puede llamar a la API.
 
 Para bajar el stack: `npm run docker:down` (equivalente a `docker compose down`).
 

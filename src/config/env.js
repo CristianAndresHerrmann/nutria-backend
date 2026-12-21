@@ -28,7 +28,7 @@ const config = {
   // AI_PROVIDER_TIMEOUT_SECONDS de nutria-ia (25 s), así el timeout del proveedor
   // llega como error controlado con su traza en vez de cortarse acá.
   iaGenerationTimeoutMs: Number(process.env.IA_GENERATION_TIMEOUT_MS) || 30000,
-  corsOrigins: (process.env.CORS_ORIGIN || 'http://local.nutria.com,http://localhost:5173')
+  corsOrigins: (process.env.CORS_ORIGIN || 'https://local.nutria.com,http://localhost:5173')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),

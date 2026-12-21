@@ -6,6 +6,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **HTTPS en el stack local** (T87). Traefik escucha en el 443 con un certificado de mkcert (`npm run certs` desde `nutria/`, en `traefik/certs/`, sin versionar) y redirige el 80 al 443, como en staging.
+  - `CORS_ORIGIN` por defecto, el `servers` del spec y la redirección de `swagger.local.nutria.com` pasan a `https://`. Un `.env` con `CORS_ORIGIN=http://local.nutria.com` hay que actualizarlo.
+  - `docker-compose.staging.yml` no monta el certificado local: la configuración resultante de staging no cambia.
+
 - **Objetivos múltiples, estado fisiológico y población del paciente** (T79; DA-64). Migraciones `agrega_categorias_de_objetivo` y `agrega_objetivos_multiples_y_estado_fisiologico`.
   - `GoalCategory` suma `maintain_weight`, `gain_weight`, `gain_muscle`, `sports_performance` e `improve_habits`. `patient.goal_categories` (lista, por defecto vacía) reemplaza a `goal_category`: la migración copia el valor anterior y borra la columna. CHECK `patient_goal_categories_weight_chk`: a lo sumo una entre bajar, mantener y subir de peso.
   - `patient` suma `physiological_state` (`pregnancy` o `lactation`), `physiological_state_since` y `physiological_state_until`. CHECKs `patient_physiological_state_since_chk` (estado e inicio van juntos), `patient_physiological_state_until_chk` (el fin no es anterior al inicio y no va sin estado) y `patient_physiological_state_pregnancy_chk` (en embarazo, la fecha probable de parto es obligatoria).
