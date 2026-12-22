@@ -30,6 +30,10 @@ const SEPARATOR = '\n\n';
 const omittedNotice = (count) =>
   `${count === 1 ? 'Hay 1 recomendación' : `Hay ${count} recomendaciones`} más de estas patologías en el catálogo que no entraron en el plan.`;
 
+// El aviso es para el profesional: el PDF del paciente lo quita (T64, DA-68).
+const OMITTED_NOTICE_PATTERN =
+  /Hay (?:1 recomendación|\d+ recomendaciones) más de estas patologías en el catálogo que no entraron en el plan\./g;
+
 function clinicalRecommendationsText(recommendations, maxLength = Infinity) {
   if (recommendations.length === 0) return null;
 
@@ -48,4 +52,4 @@ function clinicalRecommendationsText(recommendations, maxLength = Infinity) {
   return [...included, omittedNotice(omitted)].join(SEPARATOR);
 }
 
-module.exports = { PLAN_USAGE_TEXT, withUsageText, clinicalRecommendationsText };
+module.exports = { PLAN_USAGE_TEXT, OMITTED_NOTICE_PATTERN, withUsageText, clinicalRecommendationsText };

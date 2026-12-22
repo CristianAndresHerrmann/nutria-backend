@@ -4,9 +4,10 @@ const prisma = require('../lib/prisma');
 // El plan completo, en el orden en que se muestra: las comidas en el orden del
 // enum (desayuno a cena), y las opciones y sus ítems por posición. Un ítem de
 // receta trae su nombre: la receta es del nutricionista y no se copia (DA-16
-// copia alimentos y grupos), así que se lee la vigente. Los hallazgos viajan
-// con el plan porque el editor los marca sobre sus ítems y opciones; su orden lo
-// fija el serializer. De las generaciones, solo el resumen de la última: el
+// copia alimentos y grupos), así que se lee la vigente, con su fecha de
+// modificación: al exportar, el editor avisa si cambió después de aprobar (T64).
+// Los hallazgos viajan con el plan porque el editor los marca sobre sus ítems y
+// opciones; su orden lo fija el serializer. De las generaciones, solo el resumen de la última: el
 // contexto enviado, la respuesta cruda y la recuperación son trazabilidad
 // (RF-41), no parte del plan; del retrieval viaja solo el estado. Las citas,
 // solo las vigentes y en el orden de la respuesta: las quitadas quedan en la
@@ -21,7 +22,7 @@ const PLAN_INCLUDE = {
         include: {
           items: {
             orderBy: { order: 'asc' },
-            include: { recipe: { select: { id: true, name: true, availableInCatalog: true } } },
+            include: { recipe: { select: { id: true, name: true, availableInCatalog: true, updatedAt: true } } },
           },
         },
       },
@@ -103,6 +104,58 @@ const PLAN_TRACE_SELECT = {
       findings: true,
       summary: true,
       recordedAt: true,
+    },
+  },
+};
+
+// Lo que va en el PDF del paciente (T64), y nada más: los hallazgos, las citas, la
+// traza de la IA y los ids internos no se leen, así que no pueden filtrarse al
+// documento. `status`, `approvedAt` y `updatedAt` los usa el servicio.
+const PLAN_EXPORT_SELECT = {
+  status: true,
+  approvedAt: true,
+  updatedAt: true,
+  situationalDiagnosis: true,
+  introduction: true,
+  objectives: true,
+  generalRecommendations: true,
+  contextualRecommendations: true,
+  clinicalRecommendations: true,
+  thematicRecommendations: true,
+  patient: { select: { firstName: true, lastName: true } },
+  nutritionist: { select: { name: true } },
+  meals: {
+    orderBy: { mealType: 'asc' },
+    select: {
+      mealType: true,
+      instructions: true,
+      options: {
+        orderBy: { order: 'asc' },
+        select: {
+          order: true,
+          description: true,
+          items: {
+            orderBy: { order: 'asc' },
+            select: {
+              foodName: true,
+              foodGroupName: true,
+              originalText: true,
+              recipe: {
+                select: {
+                  id: true,
+                  name: true,
+                  preparation: true,
+                  finalNote: true,
+                  ingredients: {
+                    orderBy: { order: 'asc' },
+                    select: { quantityDescription: true, food: { select: { name: true } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     },
   },
 };
@@ -192,6 +245,26 @@ function createPlanRepository({ prisma: client }) {
   function findByIdForPatient(id, patientId, nutritionistId, db = client) {
     assertNutritionistId(nutritionistId);
     return db.plan.findFirst({ where: { id, patientId, nutritionistId }, include: PLAN_INCLUDE });
+  }
+
+  // El plan para el PDF (T64): null si no es de este nutricionista y de este
+  // paciente. Trae también un borrador; que no se exporte lo decide el servicio.
+  function findForExport(id, patientId, nutritionistId) {
+    assertNutritionistId(nutritionistId);
+    return client.plan.findFirst({ where: { id, patientId, nutritionistId }, select: PLAN_EXPORT_SELECT });
+  }
+
+  // Fecha de la primera exportación (RF-53): el where exige que todavía no la
+  // tenga, así las siguientes no la cambian, ni dos simultáneas. `updatedAt` es la
+  // que ya tenía el plan: exportar no lo modifica (RF-42).
+  function markExported(id, patientId, nutritionistId, { exportedAt, updatedAt }) {
+    assertNutritionistId(nutritionistId);
+    return client.plan
+      .updateMany({
+        where: { id, patientId, nutritionistId, status: PlanStatus.approved, firstExportedAt: null },
+        data: { firstExportedAt: exportedAt, updatedAt },
+      })
+      .then(({ count }) => count > 0);
   }
 
   // La traza del plan (RF-41, RNF-11; T72): null si el plan no es de este
@@ -399,6 +472,8 @@ function createPlanRepository({ prisma: client }) {
   return {
     findAllForPatient,
     findByIdForPatient,
+    findForExport,
+    markExported,
     findTraceForPatient,
     findModificationBaseline,
     createGenerated,

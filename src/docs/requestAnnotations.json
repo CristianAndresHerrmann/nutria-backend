@@ -521,6 +521,20 @@
       }
     }
   },
+  "ExportPlanInput": {
+    "description": "Opcional. Sin body, el PDF lleva las recetas, el nombre del profesional y la estación de la fecha de exportación.",
+    "properties": {
+      "includeRecipes": {
+        "description": "Incluye las recetas del plan, con ingredientes y preparación (RF-38)."
+      },
+      "includeNutritionist": {
+        "description": "Incluye el nombre del profesional en la carátula."
+      },
+      "season": {
+        "description": "Estación de las frutas y verduras (RF-32): `auto`, la de la fecha de exportación en hora de Argentina; una estación puntual; o `none`, sin la sección."
+      }
+    }
+  },
   "PlanInput": {
     "description": "Reemplazo completo del borrador. Un texto omitido o vacío se guarda como `null`. Se admiten comidas sin opciones y opciones sin ítems (guardado parcial).",
     "properties": {

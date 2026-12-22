@@ -1,5 +1,6 @@
 const planService = require('../services/plan.service');
 const planGenerationService = require('../services/planGeneration.service');
+const planExportService = require('../services/planExport.service');
 const { serializePlan, serializePlanTrace } = require('../serializers/plan.serializer');
 
 // La validación la hace el middleware validate en la ruta. El nutricionista
@@ -74,4 +75,15 @@ async function copyPlan(req, res, next) {
   }
 }
 
-module.exports = { generatePlan, listPlans, getPlan, getPlanTrace, updatePlan, approvePlan, copyPlan };
+async function exportPlan(req, res, next) {
+  try {
+    const { id, planId } = req.validated.params;
+    const { fileName, content } = await planExportService.exportPlan(id, planId, req.nutricionistaId, req.validated.body);
+    // attachment pone también el Content-Type, por la extensión.
+    res.status(200).attachment(fileName).set('Cache-Control', 'no-store').send(content);
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { generatePlan, listPlans, getPlan, getPlanTrace, updatePlan, approvePlan, copyPlan, exportPlan };

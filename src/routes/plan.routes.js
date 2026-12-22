@@ -10,6 +10,7 @@ const {
   updatePlanSchema,
   approvePlanSchema,
   copyPlanSchema,
+  exportPlanSchema,
   planParamsSchema,
 } = require('../schemas/plan.schema');
 const { PATIENT_NOT_FOUND_MESSAGE } = require('../services/patient.service');
@@ -333,6 +334,54 @@ router.post(
   requireNutritionist,
   validate({ params: planParamsSchema, query: emptyQuerySchema, body: copyPlanSchema }, byPlan),
   planController.copyPlan,
+);
+
+/**
+ * @openapi
+ * /patients/{id}/plans/{planId}/export:
+ *   post:
+ *     tags: [Planes]
+ *     summary: Exporta el plan aprobado a PDF
+ *     description: >
+ *       Devuelve el PDF que el profesional le entrega al paciente (RF-50 a RF-52): carátula con la
+ *       fecha de aprobación, ilustración del método del plato, diagnóstico situacional, objetivos,
+ *       introducción, comidas con sus opciones, recomendaciones, frutas y verduras de estación
+ *       (RF-32) y recetas. No lleva hallazgos, citas, códigos ni la traza de la IA. Las recetas son
+ *       las vigentes, porque el plan no las copia. Un borrador no se exporta (RF-49). La primera
+ *       exportación registra `firstExportedAt`, y las siguientes no la cambian (RF-53). Un plan de
+ *       otro nutricionista o de otro paciente responde 404, igual que uno inexistente.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/PatientId'
+ *       - $ref: '#/components/parameters/PlanId'
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema: { $ref: '#/components/schemas/ExportPlanInput' }
+ *     responses:
+ *       '200':
+ *         description: PDF del plan, en A4 y con las fuentes embebidas
+ *         headers:
+ *           Content-Disposition:
+ *             description: Nombre del archivo, con el paciente y la fecha de aprobación
+ *             schema: { type: string, example: 'attachment; filename=plan-alimentario-paciente-ficticio-2026-12-22.pdf' }
+ *         content:
+ *           application/pdf:
+ *             schema: { type: string, format: binary }
+ *       '400': { $ref: '#/components/responses/ValidationError' }
+ *       '401': { $ref: '#/components/responses/UnauthorizedError' }
+ *       '403': { $ref: '#/components/responses/ForbiddenRole' }
+ *       '404': { $ref: '#/components/responses/PlanNotFound' }
+ *       '409': { $ref: '#/components/responses/PlanExportNotApproved' }
+ *       '500': { $ref: '#/components/responses/InternalError' }
+ */
+router.post(
+  '/patients/:id/plans/:planId/export',
+  requireNutritionist,
+  validate({ params: planParamsSchema, query: emptyQuerySchema, body: exportPlanSchema }, byPlan),
+  planController.exportPlan,
 );
 
 module.exports = router;
