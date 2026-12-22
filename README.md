@@ -251,6 +251,10 @@ Compose; o con el script equivalente desde la carpeta raíz `nutria/`):
 | `docker build` (sin push) | `docker compose build backend` |
 | Integración contra Postgres dentro de la imagen | `npm run test:backend:integration` desde `nutria/`. |
 
+Las pruebas de extremo a extremo corren aparte, en `.github/workflows/e2e.yml`, también en
+cada PR. Viven en el repo raíz (`e2e/`), y en local se corren con `npm run test:e2e` desde
+`nutria/`.
+
 La integración deriva una conexión a `nutria_test` desde `DATABASE_URL`, o acepta
 `TEST_DATABASE_URL` si apunta a esa misma base y al schema `public`. El runner
 valida el destino antes de ejecutar `prisma migrate reset --force --skip-seed`.

@@ -6,6 +6,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Pruebas E2E en los PR** (T75; DA-69). `.github/workflows/e2e.yml` corre en cada PR las pruebas de extremo a extremo del repo raíz, con este repo en el commit del PR: login, ficha del paciente con su primera consulta, receta propia, bloqueo por una alergia nueva, y generar una propuesta, corregir su bloqueo, aprobar, crear un plan nuevo y exportar a PDF. Sin secrets y con el proveedor de IA simulado. No forma parte de `ci.yml`, así que el despliegue a staging no lo espera.
 - **Exportación del plan aprobado a PDF** (T64; DA-68, DA-54; RF-32, RF-49, RF-50, RF-52, RF-53; RNF-05, RNF-12). Sin migración.
   - `POST /patients/:id/plans/:planId/export` responde el PDF como descarga. Body opcional: `includeRecipes` e `includeNutritionist` (por defecto `true`) y `season` (`auto` por defecto, `autumn`, `winter`, `spring`, `summer` o `none`). Un plan ajeno responde 404, y un borrador, `409 PLAN_NOT_APPROVED`.
   - La primera exportación completa `first_exported_at`; las siguientes no lo cambian. Si el PDF no se pudo generar, no se registra.
