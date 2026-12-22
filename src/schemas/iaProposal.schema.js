@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { MealType } = require('@prisma/client');
+const { CookingMethod, MealType } = require('@prisma/client');
 
 // Respuesta de POST /plan-proposals de nutria-ia (contrato de T33, DA-28). El
 // servicio ya valida la salida del proveedor, pero el backend no confía en eso:
@@ -124,4 +124,23 @@ const planProposalResponseSchema = z
     });
   });
 
-module.exports = { planProposalResponseSchema, generationInfoSchema };
+// Respuesta de POST /recipe-proposals (T69, DA-70), con el mismo criterio. Que los
+// códigos y el método sean de los enviados lo controla resolveRecipeProposal.
+const recipeProposalSchema = z.strictObject({
+  name: z.string().trim().min(1).max(100),
+  preparation: z.string().trim().min(1).max(5000),
+  cooking_method: z.enum(Object.values(CookingMethod)),
+  time_minutes: z.int().positive().max(1440),
+  meal_types: z.array(z.enum(Object.values(MealType))).min(1).max(4),
+  ingredients: z
+    .array(z.strictObject({ code, quantity_description: z.string().trim().min(1).max(200) }))
+    .min(1)
+    .max(50),
+});
+
+const recipeProposalResponseSchema = z.object({
+  proposal: recipeProposalSchema,
+  generation: generationInfoSchema.omit({ retrieval: true }).extend({ raw_response: z.string() }),
+});
+
+module.exports = { planProposalResponseSchema, recipeProposalResponseSchema, generationInfoSchema };

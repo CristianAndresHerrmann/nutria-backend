@@ -6,6 +6,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Generación de recetas con IA para un borrador** (T69; DA-70, DA-53; RF-39, RF-41, RF-43, RNF-05, RNF-07). Migración `agrega_generacion_de_recetas`. **Requiere** `nutria-ia` 0.3.0.
+  - `POST /patients/:id/plans/:planId/recipes/generate` (`{ mealType }`) devuelve la propuesta con sus hallazgos y guarda solo la traza. Un plan ajeno da 404, y uno aprobado, `409 PLAN_APPROVED`.
+  - `POST /patients/:id/plans/:planId/recipes` guarda la receta como la dejó el profesional: privada, con `origin` `ai_generated` y fuera del catálogo, salvo `saveToCatalog: true`. La revalida: con un bloqueo responde `409 RECIPE_HAS_BLOCKING_FINDINGS` y no guarda nada. Una propuesta se usa una sola vez (`409 RECIPE_PROPOSAL_ALREADY_USED`).
+  - El borrador acepta una receta fuera del catálogo si se generó para ese plan.
+  - `ai_generation` suma `type` (`plan` por defecto) y `recipe_id`. CHECK `ai_generation_recipe_chk` nuevo, y `ai_generation_plan_chk` exige el plan en toda generación de receta. La generación, la traza y la línea base de un plan filtran por `type = plan`.
+  - Límite propio: `RECIPE_GENERATION_RATE_LIMIT_MAX` y `RECIPE_GENERATION_RATE_LIMIT_WINDOW_MS`, 20 por hora por defecto.
+  - Lo común con la generación del plan pasa a `services/generationCall.js` y `domain/generacion/contextParts.js`, sin cambios en lo que se envía.
+  - Pruebas: contexto sin datos identificatorios, catálogo permitido, hallazgos, propuestas inválidas, trazas de fallas y límite; contra Postgres, el plan que conserva su traza y su línea base, el aislamiento, los CHECK y dos incorporaciones simultáneas.
 - **Pruebas E2E en los PR** (T75; DA-69). `.github/workflows/e2e.yml` corre en cada PR las pruebas de extremo a extremo del repo raíz, con este repo en el commit del PR: login, ficha del paciente con su primera consulta, receta propia, bloqueo por una alergia nueva, y generar una propuesta, corregir su bloqueo, aprobar, crear un plan nuevo y exportar a PDF. Sin secrets y con el proveedor de IA simulado. No forma parte de `ci.yml`, así que el despliegue a staging no lo espera.
 - **Exportación del plan aprobado a PDF** (T64; DA-68, DA-54; RF-32, RF-49, RF-50, RF-52, RF-53; RNF-05, RNF-12). Sin migración.
   - `POST /patients/:id/plans/:planId/export` responde el PDF como descarga. Body opcional: `includeRecipes` e `includeNutritionist` (por defecto `true`) y `season` (`auto` por defecto, `autumn`, `winter`, `spring`, `summer` o `none`). Un plan ajeno responde 404, y un borrador, `409 PLAN_NOT_APPROVED`.

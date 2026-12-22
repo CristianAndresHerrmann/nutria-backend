@@ -1,5 +1,6 @@
 const { Router } = require('express');
 const planController = require('../controllers/plan.controller');
+const recipeGenerationController = require('../controllers/recipeGeneration.controller');
 const { requireNutritionist } = require('../middlewares/auth');
 const { createGenerationRateLimiter } = require('../middlewares/rateLimit');
 const validate = require('../middlewares/validate');
@@ -13,6 +14,7 @@ const {
   exportPlanSchema,
   planParamsSchema,
 } = require('../schemas/plan.schema');
+const { generateRecipeSchema, addGeneratedRecipeSchema } = require('../schemas/recipeGeneration.schema');
 const { PATIENT_NOT_FOUND_MESSAGE } = require('../services/patient.service');
 const { PLAN_NOT_FOUND_MESSAGE } = require('../services/planValidation.service');
 const config = require('../config/env');
@@ -32,6 +34,14 @@ const planGenerationRateLimiter = createGenerationRateLimiter({
   windowMs: config.planGenerationRateLimitWindowMs,
   limit: config.planGenerationRateLimitMax,
   message: PLAN_GENERATION_RATE_LIMITED_MESSAGE,
+});
+
+// Con su propio contador: generar recetas no consume el cupo de los planes (T69).
+const RECIPE_GENERATION_RATE_LIMITED_MESSAGE = 'Alcanzaste el límite de generaciones de recetas. Probá de nuevo más tarde.';
+const recipeGenerationRateLimiter = createGenerationRateLimiter({
+  windowMs: config.recipeGenerationRateLimitWindowMs,
+  limit: config.recipeGenerationRateLimitMax,
+  message: RECIPE_GENERATION_RATE_LIMITED_MESSAGE,
 });
 
 /**
@@ -382,6 +392,101 @@ router.post(
   requireNutritionist,
   validate({ params: planParamsSchema, query: emptyQuerySchema, body: exportPlanSchema }, byPlan),
   planController.exportPlan,
+);
+
+/**
+ * @openapi
+ * /patients/{id}/plans/{planId}/recipes/generate:
+ *   post:
+ *     tags: [Planes]
+ *     summary: Propone una receta con IA para el borrador
+ *     description: >
+ *       Le pide al servicio de IA una receta para una comida del borrador (RF-39). Viajan los
+ *       alimentos permitidos para el paciente (sin los comprendidos en sus alergias, intolerancias y
+ *       rechazos ni en reglas que los prohíben, RF-37), sus condiciones (tipo y nombre), su contexto de
+ *       cocina y de comidas fuera del hogar, las categorías de su objetivo, los métodos de cocción que
+ *       puede usar y los nombres de las recetas del último borrador guardado, para no repetirlas. No
+ *       viajan datos identificatorios (RNF-07). La propuesta se valida con el motor de reglas y se
+ *       devuelve con sus hallazgos. No crea ninguna receta: solo queda la traza de la generación, y se
+ *       guarda con `POST /patients/{id}/plans/{planId}/recipes`. Cada nutricionista tiene un límite por
+ *       período (`RECIPE_GENERATION_RATE_LIMIT_MAX` y `RECIPE_GENERATION_RATE_LIMIT_WINDOW_MS`, por
+ *       defecto 20 por hora), aparte del de los planes. La propuesta no está validada clínicamente.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/PatientId'
+ *       - $ref: '#/components/parameters/PlanId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { $ref: '#/components/schemas/GenerateRecipeInput' }
+ *     responses:
+ *       '201':
+ *         description: Receta propuesta, con sus hallazgos
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/RecipeProposal' }
+ *       '400': { $ref: '#/components/responses/ValidationError' }
+ *       '401': { $ref: '#/components/responses/UnauthorizedError' }
+ *       '403': { $ref: '#/components/responses/ForbiddenRole' }
+ *       '404': { $ref: '#/components/responses/PlanNotFound' }
+ *       '409': { $ref: '#/components/responses/PlanApproved' }
+ *       '422': { $ref: '#/components/responses/GenerationCatalogTooLarge' }
+ *       '429': { $ref: '#/components/responses/GenerationRateLimited' }
+ *       '500': { $ref: '#/components/responses/InternalError' }
+ *       '503': { $ref: '#/components/responses/RecipeGenerationUnavailable' }
+ */
+router.post(
+  '/patients/:id/plans/:planId/recipes/generate',
+  requireNutritionist,
+  validate({ params: planParamsSchema, query: emptyQuerySchema, body: generateRecipeSchema }, byPlan),
+  recipeGenerationRateLimiter,
+  recipeGenerationController.generateRecipe,
+);
+
+/**
+ * @openapi
+ * /patients/{id}/plans/{planId}/recipes:
+ *   post:
+ *     tags: [Planes]
+ *     summary: Guarda una receta propuesta por la IA, como la dejó el profesional
+ *     description: >
+ *       Crea la receta a partir de una propuesta de este borrador, con los cambios del profesional
+ *       (RF-39). Queda privada del nutricionista del token, con `origin` `ai_generated`, y fuera del
+ *       catálogo salvo que `saveToCatalog` sea `true`; se puede usar en este borrador en los dos casos.
+ *       La receta editada se vuelve a validar: con un bloqueo responde 409
+ *       `RECIPE_HAS_BLOCKING_FINDINGS` con los hallazgos en `details.findings`, y no guarda nada. Una
+ *       propuesta se incorpora una sola vez. No modifica el plan: el ítem se suma al guardar el
+ *       borrador con `PUT /patients/{id}/plans/{planId}`.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/PatientId'
+ *       - $ref: '#/components/parameters/PlanId'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { $ref: '#/components/schemas/GeneratedRecipeInput' }
+ *     responses:
+ *       '201':
+ *         description: Receta creada
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Recipe' }
+ *       '400': { $ref: '#/components/responses/ValidationError' }
+ *       '401': { $ref: '#/components/responses/UnauthorizedError' }
+ *       '403': { $ref: '#/components/responses/ForbiddenRole' }
+ *       '404': { $ref: '#/components/responses/PlanOrRecipeProposalNotFound' }
+ *       '409': { $ref: '#/components/responses/GeneratedRecipeConflict' }
+ *       '500': { $ref: '#/components/responses/InternalError' }
+ */
+router.post(
+  '/patients/:id/plans/:planId/recipes',
+  requireNutritionist,
+  validate({ params: planParamsSchema, query: emptyQuerySchema, body: addGeneratedRecipeSchema }, byPlan),
+  recipeGenerationController.addGeneratedRecipe,
 );
 
 module.exports = router;

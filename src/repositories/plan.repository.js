@@ -1,4 +1,4 @@
-const { AiGenerationResult, PlanStatus } = require('@prisma/client');
+const { AiGenerationResult, AiGenerationType, PlanStatus } = require('@prisma/client');
 const prisma = require('../lib/prisma');
 
 // El plan completo, en el orden en que se muestra: las comidas en el orden del
@@ -11,7 +11,8 @@ const prisma = require('../lib/prisma');
 // contexto enviado, la respuesta cruda y la recuperación son trazabilidad
 // (RF-41), no parte del plan; del retrieval viaja solo el estado. Las citas,
 // solo las vigentes y en el orden de la respuesta: las quitadas quedan en la
-// base como traza (T50). Del plan de origen, solo su versión (T63).
+// base como traza (T50). Las generaciones de recetas también cuelgan del plan
+// (T69, DA-70) y no cuentan como suyas: por eso el filtro por type. Del plan de origen, solo su versión (T63).
 const PLAN_INCLUDE = {
   previousPlan: { select: { id: true, version: true } },
   meals: {
@@ -30,6 +31,7 @@ const PLAN_INCLUDE = {
   },
   findings: { orderBy: [{ detectedAt: 'asc' }, { id: 'asc' }] },
   aiGenerations: {
+    where: { type: AiGenerationType.plan },
     orderBy: { generatedAt: 'desc' },
     take: 1,
     select: {
@@ -64,11 +66,13 @@ const PLAN_SUMMARY_SELECT = {
 // La traza de un plan (RF-41, RNF-11): su generación completa, con el contexto
 // enviado, la respuesta cruda, la recuperación y la foto de la propuesta, y el
 // registro de las modificaciones del profesional (T72). Un plan tiene a lo sumo
-// una generación: solo las exitosas se vinculan con el plan (DA-31).
+// una generación de type = plan: solo las exitosas se vinculan con él (DA-31). Las de
+// recetas (T69) no son parte de esta traza.
 const PLAN_TRACE_SELECT = {
   id: true,
   status: true,
   aiGenerations: {
+    where: { type: AiGenerationType.plan },
     orderBy: { generatedAt: 'desc' },
     take: 1,
     select: {
@@ -291,7 +295,7 @@ function createPlanRepository({ prisma: client }) {
       select: {
         previousPlanId: true,
         aiGenerations: {
-          where: { result: AiGenerationResult.success },
+          where: { type: AiGenerationType.plan, result: AiGenerationResult.success },
           orderBy: { generatedAt: 'desc' },
           take: 1,
           select: { id: true, proposal: true },

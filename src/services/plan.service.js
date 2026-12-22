@@ -76,10 +76,13 @@ function markCurrent(summaries) {
 }
 
 // Lo que el plan ya referenciaba antes de editarlo: un alimento o una receta
-// dados de baja se pueden conservar, pero no agregar (como en las recetas).
+// dados de baja se pueden conservar, pero no agregar (como en las recetas). La
+// excepción es una receta generada con IA para este mismo plan (T69, DA-70): nace
+// fuera del catálogo y se puede agregar a su borrador, por eso va el planId.
 function previousReferences(plan) {
   const items = plan.meals.flatMap((meal) => meal.options.flatMap((option) => option.items));
   return {
+    planId: plan.id,
     foodIds: new Set(items.map(({ foodId }) => foodId).filter(Boolean)),
     recipeIds: new Set(items.map(({ recipeId }) => recipeId).filter(Boolean)),
   };
@@ -109,7 +112,9 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
       case OptionItemType.recipe: {
         const recipe = catalog.recipesById.get(item.recipeId);
         if (!recipe) throw fail(RECIPE_NOT_FOUND_MESSAGE);
-        if (!recipe.availableInCatalog && !previous.recipeIds.has(recipe.id)) throw fail(RECIPE_UNAVAILABLE_MESSAGE);
+        const usable =
+          recipe.availableInCatalog || previous.recipeIds.has(recipe.id) || recipe.originPlanId === previous.planId;
+        if (!usable) throw fail(RECIPE_UNAVAILABLE_MESSAGE);
         return { type: item.type, recipeId: recipe.id };
       }
       default:
@@ -316,3 +321,4 @@ function createPlanService({ planRepository: plans, patientRepository: patients,
 
 module.exports = createPlanService({ planRepository, patientRepository, planValidationService });
 module.exports.createPlanService = createPlanService;
+module.exports.planApprovedError = planApprovedError;
