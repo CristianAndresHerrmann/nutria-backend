@@ -674,6 +674,7 @@ const schemas = {
                             id: { type: 'string', format: 'uuid' },
                             name: { type: 'string', example: 'Tarta de verduras' },
                             availableInCatalog: { type: 'boolean' },
+                            updatedAt: { type: 'string', format: 'date-time' },
                           },
                         },
                         originalText: { type: 'string', nullable: true },
@@ -1429,6 +1430,19 @@ const responses = {
         example: errorExample(
           'PLAN_APPROVED',
           'El plan está aprobado y no se puede modificar. Creá un plan nuevo a partir de este.',
+        ),
+      },
+    },
+  },
+
+  PlanExportNotApproved: {
+    description: 'El plan es un borrador: solo se exporta uno aprobado (RF-49). No se registró nada.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'PLAN_NOT_APPROVED',
+          'Solo se exporta un plan aprobado. Aprobá el borrador para exportarlo.',
         ),
       },
     },

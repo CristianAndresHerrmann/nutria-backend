@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const { MealType, OptionItemType } = require('@prisma/client');
 const { optionalField } = require('./common.schema');
+const { SEASONAL_PRODUCE } = require('../assets/plan/seasonalProduce');
 
 // Ítem de una opción del plan. La misma regla es CHECK en la migración
 // (option_item_type_chk): cada tipo referencia exactamente lo suyo. Acá se valida
@@ -121,6 +122,16 @@ const approvePlanSchema = z.strictObject({
 // POST /patients/:id/plans/:planId/copy (T63): sin body.
 const copyPlanSchema = z.strictObject({});
 
+// POST /patients/:id/plans/:planId/export (T64). Sin body, el PDF sale completo.
+// La estación por defecto es la de la fecha de exportación (DA-54).
+const EXPORT_SEASONS = ['auto', ...Object.keys(SEASONAL_PRODUCE), 'none'];
+
+const exportPlanSchema = z.strictObject({
+  includeRecipes: z.boolean('Indicá si se incluyen las recetas').default(true),
+  includeNutritionist: z.boolean('Indicá si se incluye el nombre del profesional').default(true),
+  season: z.enum(EXPORT_SEASONS, { error: 'La estación no es válida' }).default('auto'),
+});
+
 // /patients/:id/plans/:planId. z.guid() por lo mismo que patientIdParamsSchema.
 const planParamsSchema = z.strictObject({ id: z.guid(), planId: z.guid() });
 
@@ -130,6 +141,7 @@ module.exports = {
   updatePlanSchema,
   approvePlanSchema,
   copyPlanSchema,
+  exportPlanSchema,
   planParamsSchema,
   PLAN_TEXT_MAX_LENGTH,
 };

@@ -40,6 +40,7 @@
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.1",
     "jsonwebtoken": "^9.0.3",
+    "pdfmake": "^0.3.16",
     "prisma": "^6.19.3",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1",
@@ -47,10 +48,13 @@
   },
   "overrides": {
     "deepmerge-ts": "^8.0.2",
-    "effect": "^3.22.6"
+    "effect": "^3.22.6",
+    "glob": "^14.0.7",
+    "minimatch": "^11.0.10"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^5.0.0",
+    "unpdf": "^2.2.3",
     "vitest": "^5.0.0"
   }
 }

@@ -20,6 +20,7 @@ const nutritionistAccountService = require('./services/nutritionistAccount.servi
 const foodAdminService = require('./services/foodAdmin.service');
 const planGenerationService = require('./services/planGeneration.service');
 const planService = require('./services/plan.service');
+const planExportService = require('./services/planExport.service');
 const nutritionistRepository = require('./repositories/nutritionist.repository');
 const openapiSpec = require('./docs/openapi');
 const { FORBIDDEN_ROLE_MESSAGE } = require('./middlewares/auth');
@@ -1431,7 +1432,7 @@ describe('POST /patients/:id/plans/generate — límite de generaciones por nutr
   });
 });
 
-describe('POST /patients/:id/plans/:planId/approve y /copy — validación de la entrada (T63)', () => {
+describe('POST /patients/:id/plans/:planId/approve, /copy y /export — validación de la entrada (T63, T64)', () => {
   const PLAN_PATH = '/patients/77777777-7777-4777-8777-777777777777/plans/88888888-8888-4888-8888-888888888888';
 
   it.each([
@@ -1468,10 +1469,43 @@ describe('POST /patients/:id/plans/:planId/approve y /copy — validación de la
     expect(traceSpy).not.toHaveBeenCalled();
   });
 
-  it('un planId que no es UUID responde 404 en las dos rutas', async () => {
+  it.each([
+    ['una estación que no existe', { season: 'monsoon' }, 'season'],
+    ['una opción que no es booleana', { includeRecipes: 'no' }, 'includeRecipes'],
+    ['un campo desconocido', { nutritionistId: 'nutri-2' }, null],
+  ])('exportar con %s responde 400 sin llegar al servicio (T64)', async (_, body, field) => {
+    const exportSpy = vi.spyOn(planExportService, 'exportPlan');
+
+    const response = await request(`${PLAN_PATH}/export`, { method: 'POST', body, token: validToken() });
+
+    expectUniformError(response, 400, 'VALIDATION_ERROR');
+    if (field) expect(response.json.error.details.fields).toHaveProperty(field);
+    expect(exportSpy).not.toHaveBeenCalled();
+  });
+
+  it('exportar sin body usa los valores por defecto y responde el PDF con su nombre, legible desde el frontend', async () => {
+    const exportSpy = vi
+      .spyOn(planExportService, 'exportPlan')
+      .mockResolvedValue({ fileName: 'plan-alimentario-ficticio-2026-12-22.pdf', content: Buffer.from('%PDF-ficticio') });
+
+    const response = await realFetch(`${baseUrl}${PLAN_PATH}/export`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${validToken()}`, origin: 'https://local.nutria.com' },
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/pdf');
+    expect(response.headers.get('content-disposition')).toBe('attachment; filename=plan-alimentario-ficticio-2026-12-22.pdf');
+    expect(response.headers.get('access-control-expose-headers')).toBe('Content-Disposition');
+    expect(await response.text()).toBe('%PDF-ficticio');
+    expect(exportSpy.mock.calls[0].at(-1)).toEqual({ includeRecipes: true, includeNutritionist: true, season: 'auto' });
+  });
+
+  it('un planId que no es UUID responde 404 en las tres rutas', async () => {
     const path = '/patients/77777777-7777-4777-8777-777777777777/plans/no-es-uuid';
 
     expectUniformError(await request(`${path}/approve`, { method: 'POST', body: {}, token: validToken() }), 404, 'NOT_FOUND');
     expectUniformError(await request(`${path}/copy`, { method: 'POST', token: validToken() }), 404, 'NOT_FOUND');
+    expectUniformError(await request(`${path}/export`, { method: 'POST', token: validToken() }), 404, 'NOT_FOUND');
   });
 });

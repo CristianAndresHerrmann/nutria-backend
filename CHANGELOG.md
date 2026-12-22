@@ -6,6 +6,15 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Exportación del plan aprobado a PDF** (T64; DA-68, DA-54; RF-32, RF-49, RF-50, RF-52, RF-53; RNF-05, RNF-12). Sin migración.
+  - `POST /patients/:id/plans/:planId/export` responde el PDF como descarga. Body opcional: `includeRecipes` e `includeNutritionist` (por defecto `true`) y `season` (`auto` por defecto, `autumn`, `winter`, `spring`, `summer` o `none`). Un plan ajeno responde 404, y un borrador, `409 PLAN_NOT_APPROVED`.
+  - La primera exportación completa `first_exported_at`; las siguientes no lo cambian. Si el PDF no se pudo generar, no se registra.
+  - Contenido, en A4 y con fuentes embebidas: carátula con la fecha de aprobación, método del plato, textos del plan, comidas con sus opciones, recomendaciones, frutas y verduras de estación y recetas con enlace desde cada opción. No incluye hallazgos, fuentes ni traza: la consulta (`findForExport`) no los trae.
+  - Los códigos de fragmento y el aviso interno de recomendaciones omitidas se quitan solo en el PDF (`src/domain/exportacion/patientText.js`); el texto guardado no cambia.
+  - `src/assets/plan/seasonalProduce.js`: listas de estación del Manual de la GAPA. La obra y la página quedan como comentario, no se imprimen.
+  - `GET` de un plan suma `updatedAt` en cada receta, y el CORS expone `Content-Disposition`.
+  - Dependencias: `pdfmake`, y `unpdf` solo para desarrollo.
+  - Pruebas: los cortes de estación, la limpieza de textos y el servicio; sobre PDF reales, las secciones, los márgenes, los cortes de página y el tamaño del plan más grande de T41 (menos de 500 KB); en `app.int.test.js`, la fecha que no cambia, el 404 y el 409.
 - **Recursos gráficos fijos del plan** (T70; DA-67; RF-33, RF-35). En `src/assets/plan/`, para el PDF de T64.
   - Ilustración del método del plato y carátula A4, dibujos propios en SVG.
   - `index.js` exporta los dos SVG y la posición de los campos de la carátula (nutricionista, paciente y fecha).
@@ -169,6 +178,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Security
 
+- `glob` 14.0.8 y `minimatch` 11.0.11 por `overrides` (los trae `swagger-jsdoc`, que fija una versión vulnerable), por GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249 y GHSA-c859-jr93-m5j4 (T64). Con esa versión de `glob`, `cross-spawn` deja de instalarse.
 - Dependencias actualizadas para que `npm audit --audit-level=high` de la CI vuelva a pasar, después de advisories nuevos:
   - `cross-spawn` 7.1.2 (crítico, GHSA-ghv9-86vm-4v8m), dependencia transitiva de `swagger-jsdoc`. Dentro de su rango: solo cambia el lockfile.
   - `effect` 3.22.6 (alto, GHSA-7589-6fvf-x4pw), con un `overrides`. `@prisma/config` 6.19.3 fija la 3.21.0, y la salida que propone npm es bajar a Prisma 6.12. Es un cambio menor dentro de la 3.x. Sacar el override cuando se suba de Prisma, igual que el de `deepmerge-ts`.

@@ -120,6 +120,7 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
       id: true,
       name: true,
       availableInCatalog: true,
+      updatedAt: true,
     });
     expect(include).toHaveProperty('findings');
     expect(include.aiGenerations).toMatchObject({ orderBy: { generatedAt: 'desc' }, take: 1 });
@@ -129,6 +130,30 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     expect(include.aiGenerations.select).toMatchObject({ retrievalStatus: true });
     expect(include.aiGenerations.select).not.toHaveProperty('retrieval');
     expect(include.citations).toMatchObject({ where: { removedAt: null }, orderBy: { position: 'asc' } });
+  });
+
+  it('findForExport filtra por plan, paciente y nutricionista, y no lee hallazgos, citas, traza ni ids del plan (T64)', async () => {
+    const prisma = createFakePrisma();
+
+    await createPlanRepository({ prisma }).findForExport('plan-1', 'p-1', 'nutri-1');
+
+    const { where, select } = prisma.plan.findFirst.mock.calls[0][0];
+    expect(where).toEqual({ id: 'plan-1', patientId: 'p-1', nutritionistId: 'nutri-1' });
+    for (const field of ['id', 'findings', 'citations', 'aiGenerations', 'modification']) expect(select).not.toHaveProperty(field);
+    expect(select.patient.select).toEqual({ firstName: true, lastName: true });
+    expect(select.nutritionist.select).toEqual({ name: true });
+  });
+
+  it.each([[1, true], [0, false]])('markExported solo escribe en un aprobado propio que no se exportó (%i filas)', async (updateCount, expected) => {
+    const prisma = createFakePrisma({ updateCount });
+    const dates = { exportedAt: new Date('2026-12-22T12:00:00Z'), updatedAt: new Date('2026-12-20T12:00:00Z') };
+
+    await expect(createPlanRepository({ prisma }).markExported('plan-1', 'p-1', 'nutri-1', dates)).resolves.toBe(expected);
+
+    expect(prisma.plan.updateMany).toHaveBeenCalledWith({
+      where: { id: 'plan-1', patientId: 'p-1', nutritionistId: 'nutri-1', status: 'approved', firstExportedAt: null },
+      data: { firstExportedAt: dates.exportedAt, updatedAt: dates.updatedAt },
+    });
   });
 
   it('createGenerated escribe plan, contenido, hallazgos y generación en una sola transacción', async () => {
@@ -453,9 +478,12 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
       ).toThrow();
       expect(() => repository.findTraceForPatient('plan-1', 'p-1', nutritionistId)).toThrow();
       expect(() => repository.findModificationBaseline('plan-1', 'p-1', nutritionistId)).toThrow();
+      expect(() => repository.findForExport('plan-1', 'p-1', nutritionistId)).toThrow();
+      expect(() => repository.markExported('plan-1', 'p-1', nutritionistId, { exportedAt: new Date(), updatedAt: new Date() })).toThrow();
 
       expect(prisma.plan.findMany).not.toHaveBeenCalled();
       expect(prisma.plan.findFirst).not.toHaveBeenCalled();
+      expect(prisma.plan.updateMany).not.toHaveBeenCalled();
       expect(prisma.aiGeneration.create).not.toHaveBeenCalled();
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(prisma.$queryRaw).not.toHaveBeenCalled();

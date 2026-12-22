@@ -6,6 +6,7 @@ const measurements = require('./repositories/measurement.repository');
 const recipes = require('./repositories/recipe.repository');
 const plans = require('./repositories/plan.repository');
 const { prisma, createCatalog, createTenant, snapshotDatabase, draftContent, generationData } = require('./test/integration');
+const { readPdf } = require('./test/pdf');
 const { proposalSnapshot } = require('./domain/trazabilidad/planModifications');
 
 let server;
@@ -711,6 +712,83 @@ describe('Aprobación y versionado del plan — API real + Postgres (T63)', () =
     const underOwn = planPath(other, records.plan.id);
     expect((await request(`${underOwn}/approve`, other.nutritionist, 'POST', {})).status).toBe(404);
     expect((await request(`${underOwn}/copy`, other.nutritionist, 'POST')).status).toBe(404);
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+});
+
+// T64: la exportación a PDF, por la API real. Datos ficticios.
+describe('Exportación del plan a PDF — API real + Postgres (T64)', () => {
+  const exportPath = (tenant, id) => `/patients/${tenant.patient.id}/plans/${id}/export`;
+
+  async function exportPlan(path, nutritionist = owner.nutritionist, body = {}) {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${jwt.sign({}, process.env.JWT_SECRET, { subject: nutritionist.id, expiresIn: '1h' })}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, headers: response.headers, content: Buffer.from(await response.arrayBuffer()) };
+  }
+
+  // Generado con IA, con una cita y un hallazgo, y aprobado por la API.
+  async function approvedPlan() {
+    const plan = await plans.createGenerated(owner.nutritionist.id, {
+      patientId: owner.patient.id, ...draftContent(), generation: generationData(),
+      citations: [{
+        field: 'situational_diagnosis', position: 0, fragmentCode: 'F1', fragmentId: 'frag-1', documentId: 'doc-1',
+        title: 'Guía ficticia citada', organization: 'Organismo ficticio', year: 2020, page: 7,
+        url: 'https://example.org/guia.pdf', sentenceNumbers: [1], sentences: ['Oración ficticia.'],
+      }],
+    });
+    const path = `/patients/${owner.patient.id}/plans/${plan.id}`;
+    const food = await prisma.food.create({ data: { name: 'Ñandú ficticio', foodGroupId: catalog.group.id } });
+    const recipe = await recipes.create(owner.nutritionist.id,
+      { name: 'Guiso ficticio', preparation: 'Cocinar a fuego lento.' }, [{ foodId: food.id, quantityDescription: '1 taza' }], ['lunch']);
+    const edited = await request(path, owner.nutritionist, 'PUT', {
+      situationalDiagnosis: 'Diagnóstico ficticio (F1.2).',
+      meals: [{ mealType: 'lunch', options: [{ items: [{ type: 'recipe', recipeId: recipe.id }, { type: 'food', foodId: food.id }] }] }],
+      citationIds: (await request(path)).body.citations.map(({ id }) => id),
+    });
+    expect(edited.status).toBe(200);
+    expect((await request(`${path}/approve`, owner.nutritionist, 'POST', {})).status).toBe(200);
+    return prisma.plan.findUnique({ where: { id: plan.id } });
+  }
+
+  it('entrega el PDF del plan, y solo la primera exportación deja su fecha (RF-53)', async () => {
+    const plan = await approvedPlan();
+    expect(await prisma.finding.count({ where: { planId: plan.id } })).toBeGreaterThan(0);
+
+    const first = await exportPlan(exportPath(owner, plan.id));
+    expect(first.status).toBe(200);
+    expect(first.headers.get('content-type')).toBe('application/pdf');
+    expect(first.headers.get('content-disposition')).toMatch(/filename=plan-alimentario-paciente-ficticio-owner-prueba-\d{4}-\d{2}-\d{2}\.pdf$/);
+    const { text } = await readPdf(first.content);
+    for (const value of ['Paciente ficticio owner Prueba', 'Diagnóstico ficticio.', 'Ñandú ficticio', 'Guiso ficticio', 'Cocinar a fuego lento.']) {
+      expect(text).toContain(value);
+    }
+    expect(text).not.toMatch(/F1|Guía ficticia|falta|hallazgo|fake/i);
+
+    const exported = await prisma.plan.findUnique({ where: { id: plan.id } });
+    expect(exported).toEqual({ ...plan, firstExportedAt: expect.any(Date) });
+
+    const before = await snapshotDatabase();
+    const second = await exportPlan(exportPath(owner, plan.id), owner.nutritionist, { includeRecipes: false, season: 'none' });
+    expect(second.status).toBe(200);
+    expect((await readPdf(second.content)).text).not.toMatch(/Cocinar a fuego lento|de estación/);
+    expect(await snapshotDatabase()).toEqual(before);
+  });
+
+  it('un borrador da 409, y un plan ajeno o de otro paciente 404, sin escribir nada', async () => {
+    const plan = await approvedPlan();
+    const before = await snapshotDatabase();
+
+    const draft = await exportPlan(exportPath(owner, records.plan.id));
+    expect(draft.status).toBe(409);
+    expect(JSON.parse(draft.content).error.code).toBe('PLAN_NOT_APPROVED');
+    expect((await exportPlan(exportPath(owner, plan.id), other.nutritionist)).status).toBe(404);
+    expect((await exportPlan(exportPath(other, plan.id), other.nutritionist)).status).toBe(404);
     expect(await snapshotDatabase()).toEqual(before);
   });
 });
