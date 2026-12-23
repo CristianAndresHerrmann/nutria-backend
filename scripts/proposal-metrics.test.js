@@ -1,5 +1,5 @@
 const { indexCatalog } = require('../src/domain/reglas/catalogIndex');
-const { optionKinds, incompleteOptions, recipeRepeats, feasibility, feasibilityProfile, categoryShares, findingsByType } = require('./proposal-metrics');
+const { optionKinds, mealsBelowMinimum, incompleteOptions, recipeRepeats, feasibility, feasibilityProfile, categoryShares, findingsByType } = require('./proposal-metrics');
 const { CLINICAL_CASES } = require('./seed-data/clinical-cases');
 
 // Catálogo mínimo, con los nombres como ids.
@@ -84,6 +84,12 @@ describe('proposal-metrics — validez de la propuesta (T58)', () => {
       ],
     };
     expect(optionKinds(plan, incomplete).lunch).toMatchObject({ assembled: 2, assembledIncomplete: 1, recipe: 1, recipeIncomplete: 1 });
+  });
+
+  it('cuenta las comidas que no llegan al mínimo de opciones, sin contar las vacías (R-09)', () => {
+    expect(mealsBelowMinimum(optionKinds(PLAN))).toEqual({ meals: 3, below: 2 });
+    expect(mealsBelowMinimum(optionKinds({ meals: [{ mealType: 'lunch', options: [] }] }))).toEqual({ meals: 1, below: 1 });
+    expect(mealsBelowMinimum({})).toEqual({ meals: 0, below: 0 });
   });
 
   it('cuenta las recetas repetidas entre comidas y dentro de la misma comida', () => {

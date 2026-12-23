@@ -7,6 +7,7 @@ const { missingCategories } = require('./mealComposition');
 const { pathologyRuleFindings, pathologyRuleScopes } = require('./pathologyRule');
 const { MEAL_LABELS, joinLabels } = require('./mealLabels');
 const { recipeMealTypeFinding } = require('./recipeMealType');
+const { planVarietyTracker, fewOptionsFinding } = require('./planVariety');
 
 // Motor de reglas determinístico (T34, T35). Función pura: (plan, condiciones
 // del paciente, reglas de sus patologías, catálogo) → hallazgos. Corre igual en cada guardado y los
@@ -15,10 +16,12 @@ const { recipeMealTypeFinding } = require('./recipeMealType');
 // en el repo raíz (DA-30).
 //
 // Cada hallazgo tiene las columnas de Finding salvo planId, armado para cumplir
-// finding_origin_chk: los de ítem no llevan optionId y el de composición no
-// lleva ítem. Solo el de patología lleva clinicalRuleId. Orden: comidas por
-// tipo, opciones e ítems por posición; dentro de un ítem, no reconocido,
-// condiciones y reglas por patología; la composición al final de cada opción.
+// finding_origin_chk: los de ítem no llevan optionId, los de opción (composición
+// y opción idéntica) no llevan ítem, y el de pocas opciones lleva solo mealId.
+// Solo el de patología lleva clinicalRuleId. Orden: comidas por tipo, opciones e
+// ítems por posición; dentro de un ítem, no reconocido, condiciones, reglas por
+// patología, receta fuera de su comida y receta repetida; la composición y la
+// opción idéntica al final de cada opción; las pocas opciones, al de cada comida.
 
 const MEAL_ORDER = Object.values(MealType);
 
@@ -71,6 +74,7 @@ function validatePlan({ plan, conditions, rules, catalog }) {
   const scopes = conditionScopes(conditions, catalog.groups);
   const ruleScopes = pathologyRuleScopes(rules, conditions, catalog.groups);
   const meals = [...plan.meals].sort((a, b) => MEAL_ORDER.indexOf(a.mealType) - MEAL_ORDER.indexOf(b.mealType));
+  const variety = planVarietyTracker(catalogIndex);
   const findings = [];
 
   for (const meal of meals) {
@@ -83,11 +87,18 @@ function validatePlan({ plan, conditions, rules, catalog }) {
         findings.push(...pathologyRuleFindings(item, ruleScopes, catalogIndex));
         const mealTypeMismatch = recipeMealTypeFinding(item, meal.mealType, catalogIndex);
         if (mealTypeMismatch) findings.push(mealTypeMismatch);
+        const repeatedRecipe = variety.repeatedRecipeFinding(item, option, meal.mealType, index + 1);
+        if (repeatedRecipe) findings.push(repeatedRecipe);
       }
 
       const composition = compositionFinding(meal.mealType, option, index + 1, items, catalogIndex);
       if (composition) findings.push(composition);
+      const identicalOption = variety.identicalOptionFinding(option, meal.mealType, index + 1);
+      if (identicalOption) findings.push(identicalOption);
     }
+
+    const fewOptions = fewOptionsFinding(meal);
+    if (fewOptions) findings.push(fewOptions);
   }
 
   return findings;

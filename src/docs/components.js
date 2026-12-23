@@ -620,14 +620,29 @@ const schemas = {
     description:
       'Hallazgo del motor de reglas (RF-43, RF-44). Se recalculan en cada guardado y al abrir el ' +
       'borrador (RF-46): no se marcan como resueltos, dejan de existir cuando se corrige lo que los produjo. ' +
-      'Los de ítem traen `optionItemId`; el de composición, `optionId`. `meal_type_mismatch` advierte una ' +
-      'receta en una comida que no está entre sus tipos de comida (R-06).',
+      'Los de ítem traen `optionItemId`; `composition` e `identical_option`, `optionId`; `few_options`, `mealId`. ' +
+      '`meal_type_mismatch` advierte una receta en una comida que no está entre sus tipos de comida (R-06); ' +
+      '`repeated_recipe`, una receta que ya está en otra opción (R-07); `identical_option`, una opción con los ' +
+      'mismos ítems que otra (R-08); `few_options`, una comida con menos de 3 opciones (R-09).',
     properties: {
       id: { type: 'string', format: 'uuid' },
       planId: { type: 'string', format: 'uuid' },
+      mealId: { type: 'string', format: 'uuid', nullable: true },
       optionId: { type: 'string', format: 'uuid', nullable: true },
       optionItemId: { type: 'string', format: 'uuid', nullable: true },
-      type: { type: 'string', enum: ['direct_condition', 'pathology_rule', 'composition', 'unrecognized_item', 'meal_type_mismatch'] },
+      type: {
+        type: 'string',
+        enum: [
+          'direct_condition',
+          'pathology_rule',
+          'composition',
+          'unrecognized_item',
+          'meal_type_mismatch',
+          'repeated_recipe',
+          'identical_option',
+          'few_options',
+        ],
+      },
       severity: { type: 'string', enum: ['blocking', 'warning'] },
       clinicalRuleId: { type: 'string', format: 'uuid', nullable: true },
       patientConditionId: { type: 'string', format: 'uuid', nullable: true },

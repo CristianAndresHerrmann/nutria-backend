@@ -5,10 +5,12 @@ const { CLINICAL_CASES } = require('./seed-data/clinical-cases');
 const { CONTROL_RECIPE_NAMES } = require('./seed-data/private-recipes');
 const { PLAN_USAGE_TEXT } = require('../src/domain/generacion/planTexts');
 const { indexCatalog } = require('../src/domain/reglas/catalogIndex');
+const { MIN_OPTIONS_PER_MEAL } = require('../src/domain/reglas/planVariety');
 const {
   COMPARED_CATEGORIES,
   MEAL_TYPES,
   optionKinds,
+  mealsBelowMinimum,
   incompleteOptions,
   recipeRepeats,
   feasibility,
@@ -218,6 +220,7 @@ function summarizeEvaluations(evaluations) {
   const feasibilities = evaluations.map(({ feasibility: result }) => result).filter(Boolean);
   return {
     proposals: evaluations.length,
+    mealsBelowMinimum: evaluations.reduce((total, { optionKinds: kinds }) => addCounts(total, mealsBelowMinimum(kinds)), {}),
     optionKinds: {
       byMeal: optionsByMeal,
       total: Object.values(optionsByMeal).reduce((total, counts) => addCounts(total, counts), {}),
@@ -740,6 +743,10 @@ function comparableRates(summary) {
     { label: 'Sin ningún hallazgo', value: rate(summary.noFindings, summary.valid) },
     { label: 'Opciones con receta', value: rate(kinds.recipe, kinds.options) },
     { label: 'Armadas incompletas', value: rate(kinds.assembledIncomplete, kinds.assembled) },
+    {
+      label: `Comidas con menos de ${MIN_OPTIONS_PER_MEAL} opciones`,
+      value: rate(evaluation.mealsBelowMinimum.below, evaluation.mealsBelowMinimum.meals),
+    },
     { label: 'Propuestas con recetas repetidas', value: rate(evaluation.recipeRepeats.proposalsWithRepeats, evaluation.proposals) },
     { label: 'Recetas sin el equipamiento', value: rate(feasible.equipment, feasible.recipeItems) },
     { label: 'Recetas que superan los minutos del paciente (dato)', value: rate(feasible.time, feasible.recipeItems) },

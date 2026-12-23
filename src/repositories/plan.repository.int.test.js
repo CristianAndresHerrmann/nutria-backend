@@ -232,6 +232,28 @@ describe('planes contra Postgres — atomicidad y aislamiento', () => {
       .rejects.toThrow('finding_origin_chk');
   });
 
+  it('finding_origin_chk admite cada hallazgo de variedad sobre lo que señala, y nada más (R-07 a R-09)', async () => {
+    const original = await createGenerated();
+    const [meal] = original.meals;
+    const [option] = meal.options;
+    const targets = { mealId: meal.id, optionId: option.id, optionItemId: option.items[0].id };
+    const expected = { repeated_recipe: 'optionItemId', identical_option: 'optionId', few_options: 'mealId' };
+
+    for (const [type, own] of Object.entries(expected)) {
+      const finding = { type, severity: 'warning', message: 'Aviso ficticio' };
+      for (const [column, id] of Object.entries(targets)) {
+        const write = plans.replaceFindings(original.id, owner.nutritionist.id, [{ ...finding, [column]: id }]);
+        if (column === own) expect(await write).toMatchObject([{ ...finding, [column]: id }]);
+        else await expect(write, `${type} con ${column}`).rejects.toThrow('finding_origin_chk');
+      }
+      await expect(plans.replaceFindings(original.id, owner.nutritionist.id, [{ ...finding, ...targets }])).rejects.toThrow('finding_origin_chk');
+    }
+    // Los tipos anteriores no señalan una comida.
+    await expect(plans.replaceFindings(original.id, owner.nutritionist.id, [
+      { type: 'composition', severity: 'warning', message: 'Aviso ficticio', optionId: option.id, mealId: meal.id },
+    ])).rejects.toThrow('finding_origin_chk');
+  });
+
   it('las FK compuestas rechazan planes y trazas sobre un paciente ajeno', async () => {
     const before = await snapshotDatabase();
     await expect(plans.createGenerated(other.nutritionist.id, {
