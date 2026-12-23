@@ -391,7 +391,7 @@ const schemas = {
       origin: {
         type: 'string',
         enum: ['professional', 'ai_generated'],
-        description: 'Siempre `professional` por ahora: `ai_generated` llega con RF-39 (Incremento 3).',
+        description: '`ai_generated` si se incorporó desde una propuesta de la IA para un plan (RF-39).',
       },
       availableInCatalog: { type: 'boolean', description: 'Disponible en el catálogo (baja lógica).' },
       own: {
@@ -421,6 +421,57 @@ const schemas = {
       },
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  // Receta propuesta por la IA para un borrador (T69; RF-39). Todavía no existe.
+  RecipeProposal: {
+    type: 'object',
+    description:
+      'Propuesta de receta, sin guardar. No está validada clínicamente: el profesional la revisa, la ' +
+      'edita y la incorpora, o la descarta.',
+    properties: {
+      generationId: { type: 'string', format: 'uuid', description: 'Identifica la propuesta al incorporarla.' },
+      recipe: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', example: 'Merluza al horno con zapallito' },
+          preparation: { type: 'string', example: '1. Cortar el zapallito.\n2. Hornear todo 30 minutos.' },
+          cookingMethod: { type: 'string', enum: ['oven', 'stovetop', 'microwave', 'no_cooking'] },
+          timeMinutes: { type: 'integer', example: 40 },
+          mealTypes: recipeInputProperties.mealTypes,
+          ingredients: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                quantityDescription: { type: 'string', example: '1 filet' },
+                food: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', format: 'uuid' },
+                    name: { type: 'string', example: 'Merluza' },
+                    active: { type: 'boolean', example: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      findings: { type: 'array', items: { $ref: '#/components/schemas/RecipeFinding' } },
+    },
+  },
+
+  RecipeFinding: {
+    type: 'object',
+    description:
+      'Hallazgo del motor de reglas sobre una receta sin guardar: un ingrediente comprendido en una ' +
+      'condición del paciente o en una regla de sus patologías, o una comida para la que no se indica (R-06).',
+    properties: {
+      type: { type: 'string', enum: ['direct_condition', 'pathology_rule', 'meal_type_mismatch'] },
+      severity: { type: 'string', enum: ['blocking', 'warning'] },
+      message: { type: 'string', example: 'Receta Tarta, ingrediente Leche: alergia del paciente (Leche)' },
     },
   },
 
@@ -962,7 +1013,8 @@ const schemas = {
             description:
               '`VALIDATION_ERROR`, `INVALID_JSON`, `BAD_REQUEST` (400); `UNAUTHORIZED` (401); ' +
               '`FORBIDDEN` (403); `NOT_FOUND` (404); `CONFLICT`, `PLAN_APPROVED`, `PLAN_NOT_APPROVED`, ' +
-              '`PLAN_HAS_BLOCKING_FINDINGS`, `PLAN_CHANGED` (409); `PAYLOAD_TOO_LARGE` (413); ' +
+              '`PLAN_HAS_BLOCKING_FINDINGS`, `PLAN_CHANGED`, `RECIPE_HAS_BLOCKING_FINDINGS`, ' +
+              '`RECIPE_PROPOSAL_ALREADY_USED` (409); `PAYLOAD_TOO_LARGE` (413); ' +
               '`TOO_MANY_REQUESTS`, `GENERATION_RATE_LIMITED` (429); `INTERNAL_ERROR` ' +
               '(500); `BAD_GATEWAY` (502); `IA_UNAVAILABLE`, `SERVICE_UNAVAILABLE` (503).',
             example: 'UNAUTHORIZED',
@@ -973,7 +1025,8 @@ const schemas = {
             description:
               'Opcional. En errores de validación (y en un 409 por valor duplicado) trae `fields`; ' +
               'en `IA_UNAVAILABLE` trae `reason`; en `GENERATION_RATE_LIMITED` trae `retryAfterSeconds`; ' +
-              'en `PLAN_HAS_BLOCKING_FINDINGS` trae `blockingCount`.',
+              'en `PLAN_HAS_BLOCKING_FINDINGS` trae `blockingCount`; en `RECIPE_HAS_BLOCKING_FINDINGS` ' +
+              'trae `findings`.',
             properties: {
               fields: {
                 type: 'object',
@@ -1400,6 +1453,71 @@ const responses = {
       'application/json': {
         schema: { $ref: '#/components/schemas/Error' },
         example: errorExample('IA_UNAVAILABLE', 'El servicio de IA no está disponible', { reason: 'provider_timeout' }),
+      },
+    },
+  },
+
+  RecipeGenerationUnavailable: {
+    description:
+      'La receta no se pudo generar y no se creó nada. Es recuperable: se puede reintentar. `reason`: los ' +
+      'mismos valores que en la generación de un plan.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample('IA_UNAVAILABLE', 'El servicio de IA no está disponible', { reason: 'provider_timeout' }),
+      },
+    },
+  },
+
+  PlanOrRecipeProposalNotFound: {
+    description:
+      'El paciente, el plan o la propuesta no existen para el nutricionista autenticado. Una propuesta de ' +
+      'otro plan cuenta como inexistente.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample('NOT_FOUND', 'La propuesta de receta no existe'),
+      },
+    },
+  },
+
+  GeneratedRecipeConflict: {
+    description:
+      'No se guardó ninguna receta. `RECIPE_HAS_BLOCKING_FINDINGS`: la receta editada tiene un ingrediente ' +
+      'que el paciente no puede consumir. `RECIPE_PROPOSAL_ALREADY_USED`: la propuesta ya se incorporó. ' +
+      '`PLAN_APPROVED`: el plan está aprobado (RF-42).',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        examples: {
+          bloqueos: {
+            summary: 'Con bloqueos',
+            value: errorExample(
+              'RECIPE_HAS_BLOCKING_FINDINGS',
+              'La receta tiene ingredientes que el paciente no puede consumir. Cambialos para incorporarla.',
+              {
+                findings: [
+                  {
+                    type: 'direct_condition',
+                    severity: 'blocking',
+                    message: 'Receta Tarta, ingrediente Leche: alergia del paciente (Leche)',
+                  },
+                ],
+              },
+            ),
+          },
+          usada: {
+            summary: 'Ya incorporada',
+            value: errorExample('RECIPE_PROPOSAL_ALREADY_USED', 'Esta propuesta ya se incorporó como receta.'),
+          },
+          aprobado: {
+            summary: 'Plan aprobado',
+            value: errorExample(
+              'PLAN_APPROVED',
+              'El plan está aprobado y no se puede modificar. Creá un plan nuevo a partir de este.',
+            ),
+          },
+        },
       },
     },
   },

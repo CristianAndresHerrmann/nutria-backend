@@ -3,6 +3,9 @@
 const PLAN_GENERATION_LIMIT = 3;
 process.env.PLAN_GENERATION_RATE_LIMIT_MAX = String(PLAN_GENERATION_LIMIT);
 process.env.PLAN_GENERATION_RATE_LIMIT_WINDOW_MS = String(60 * 60 * 1000);
+const RECIPE_GENERATION_LIMIT = 2;
+process.env.RECIPE_GENERATION_RATE_LIMIT_MAX = String(RECIPE_GENERATION_LIMIT);
+process.env.RECIPE_GENERATION_RATE_LIMIT_WINDOW_MS = String(60 * 60 * 1000);
 
 const jwt = require('jsonwebtoken');
 const app = require('./app');
@@ -19,6 +22,7 @@ const recommendationService = require('./services/recommendation.service');
 const nutritionistAccountService = require('./services/nutritionistAccount.service');
 const foodAdminService = require('./services/foodAdmin.service');
 const planGenerationService = require('./services/planGeneration.service');
+const recipeGenerationService = require('./services/recipeGeneration.service');
 const planService = require('./services/plan.service');
 const planExportService = require('./services/planExport.service');
 const nutritionistRepository = require('./repositories/nutritionist.repository');
@@ -1429,6 +1433,73 @@ describe('POST /patients/:id/plans/generate — límite de generaciones por nutr
 
     expect((await generate('nutri-limite-b')).status).toBe(201);
     expect(generateSpy).toHaveBeenLastCalledWith(PATIENT_ID, 'nutri-limite-b', expect.anything());
+  });
+});
+
+describe('recetas generadas con IA para un borrador (T69)', () => {
+  const RECIPES_PATH = '/patients/77777777-7777-4777-8777-777777777777/plans/88888888-8888-4888-8888-888888888888/recipes';
+  const FOOD_ID = '99999999-9999-4999-8999-999999999999';
+  const GENERATION_ID = '66666666-6666-4666-8666-666666666666';
+  const tokenFor = (nutritionistId) => jwt.sign({ sub: nutritionistId }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const generate = (nutritionistId, body = { mealType: 'lunch' }) =>
+    request(`${RECIPES_PATH}/generate`, { method: 'POST', body, token: tokenFor(nutritionistId) });
+  const recipeBody = (overrides = {}) => ({
+    generationId: GENERATION_ID,
+    name: 'Receta ficticia',
+    mealTypes: ['lunch'],
+    ingredients: [{ foodId: FOOD_ID, quantityDescription: '1 taza' }],
+    ...overrides,
+  });
+
+  it('tiene su propio límite por nutricionista: superado, 429 sin llegar al servicio; un body inválido no consume cupo', async () => {
+    const generateSpy = vi
+      .spyOn(recipeGenerationService, 'generate')
+      .mockResolvedValue({ generationId: GENERATION_ID, recipe: {}, findings: [] });
+
+    expectUniformError(await generate('nutri-receta-a', { mealType: 'brunch' }), 400, 'VALIDATION_ERROR');
+    expectUniformError(await generate('nutri-receta-a', { mealType: 'lunch', patientName: 'x' }), 400, 'VALIDATION_ERROR');
+    for (let index = 0; index < RECIPE_GENERATION_LIMIT; index += 1) {
+      expect((await generate('nutri-receta-a')).status).toBe(201);
+    }
+
+    const blocked = await generate('nutri-receta-a');
+    expectUniformError(blocked, 429, 'GENERATION_RATE_LIMITED');
+    expect(blocked.json.error.message).toContain('recetas');
+    expect(generateSpy).toHaveBeenCalledTimes(RECIPE_GENERATION_LIMIT);
+    expect((await generate('nutri-receta-b')).status).toBe(201);
+  });
+
+  it.each([
+    ['sin la propuesta', { generationId: undefined }, 'generationId'],
+    ['sin ingredientes', { ingredients: [] }, 'ingredients'],
+    ['con el dueño', { nutritionistId: 'otro' }, null],
+    ['con el origen', { origin: 'professional' }, null],
+  ])('incorporar %s responde 400 sin llegar al servicio', async (_label, overrides, field) => {
+    const addSpy = vi.spyOn(recipeGenerationService, 'add').mockResolvedValue({});
+
+    const response = await request(RECIPES_PATH, { method: 'POST', body: recipeBody(overrides), token: tokenFor('nutri-receta-a') });
+
+    expectUniformError(response, 400, 'VALIDATION_ERROR');
+    if (field) expect(response.json.error.details.fields).toHaveProperty(field);
+    expect(addSpy).not.toHaveBeenCalled();
+  });
+
+  it('incorporar toma el nutricionista del token y por defecto no la deja en el catálogo', async () => {
+    const addSpy = vi
+      .spyOn(recipeGenerationService, 'add')
+      .mockResolvedValue({ id: 'r-1', nutritionistId: 'nutri-receta-a', mealTypes: [{ mealType: 'lunch' }], ingredients: [] });
+
+    const response = await request(RECIPES_PATH, { method: 'POST', body: recipeBody(), token: tokenFor('nutri-receta-a') });
+
+    expect(response.status).toBe(201);
+    expect(response.json).toMatchObject({ id: 'r-1', own: true, mealTypes: ['lunch'] });
+    expect(response.json).not.toHaveProperty('nutritionistId');
+    expect(addSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      'nutri-receta-a',
+      expect.objectContaining({ saveToCatalog: false, generationId: GENERATION_ID }),
+    );
   });
 });
 

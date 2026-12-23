@@ -452,7 +452,9 @@ enum RecipeOrigin {
 // opcional, el default de Prisma (SetNull) convertiría las privadas en comunes.
 // CHECK en la migración: timeMinutes > 0. originPlanId (plan_origen_id del
 // Anexo A, T32) es el plan para el que se generó; el servicio controla que sea
-// del mismo nutricionista.
+// del mismo nutricionista. Una receta generada con IA (T69, DA-70) se crea al
+// incorporarla al borrador, con origin = ai_generated, y nace fuera del catálogo
+// (availableInCatalog = false) salvo que el profesional elija guardarla también ahí.
 model Recipe {
   id                 String         @id @default(uuid()) @db.Uuid
   nutritionistId     String?        @map("nutritionist_id") @db.Uuid
@@ -474,6 +476,8 @@ model Recipe {
   ingredients RecipeIngredient[]
   mealTypes   RecipeMealType[]
   optionItems OptionItem[]
+  // La generación de la que salió, si origin = ai_generated (T69).
+  aiGeneration AiGeneration?
 
   @@index([nutritionistId])
   @@index([originPlanId])
@@ -802,7 +806,15 @@ enum AiValidationResult {
   @@map("ai_validation_result")
 }
 
-// Una fila por generación asistida de un plan (RF-41, RNF-11). contextSent es el
+// Qué se generó (T69, DA-70): un plan o una receta para un borrador.
+enum AiGenerationType {
+  plan
+  recipe
+
+  @@map("ai_generation_type")
+}
+
+// Una fila por generación asistida de un plan o de una receta (RF-41, RNF-11). contextSent es el
 // contexto anonimizado que efectivamente se envió: sin datos identificatorios del
 // paciente (lo arma el backend, ver el skill servicio-ia-fastapi).
 //
@@ -835,14 +847,25 @@ enum AiValidationResult {
 // volver a resolver. Es traza, no un plan: nunca se lee para mostrar ni para
 // validar. null en las generaciones fallidas (CHECK ai_generation_proposal_chk)
 // y en las exitosas anteriores a T72.
+//
+// T69 (DA-70): una generación de receta cuelga del borrador desde el que se pidió,
+// también si falla: ai_generation_plan_chk exige planId siempre en type = recipe, y
+// solo en las exitosas en type = plan. Un plan tiene a lo sumo una generación de
+// type = plan y varias de receta: toda consulta de "la generación del plan" filtra
+// por type. recipeId es la receta que el profesional incorporó a partir de la
+// propuesta, y queda null si la descartó; CHECK ai_generation_recipe_chk: solo en una
+// generación de receta exitosa. proposal es la receta propuesta, ya resuelta.
 model AiGeneration {
   id               String              @id @default(uuid()) @db.Uuid
+  type             AiGenerationType    @default(plan)
   planId           String?             @map("plan_id") @db.Uuid
   plan             Plan?               @relation(fields: [planId], references: [id], onDelete: Cascade)
   patientId        String              @map("patient_id") @db.Uuid
   patient          Patient             @relation(fields: [patientId, nutritionistId], references: [id, nutritionistId], onDelete: Cascade)
   nutritionistId   String              @map("nutritionist_id") @db.Uuid
   nutritionist     Nutritionist        @relation(fields: [nutritionistId], references: [id])
+  recipeId         String?             @unique @map("recipe_id") @db.Uuid
+  recipe           Recipe?             @relation(fields: [recipeId], references: [id], onDelete: SetNull)
   contextSent      Json                @map("context_sent")
   provider         String
   model            String

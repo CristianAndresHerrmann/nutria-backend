@@ -24,8 +24,8 @@ function ingredientsError(message) {
 // criterio que las recomendaciones). Una privada de otro da el mismo 404 que
 // una inexistente; una común sí la ve, así que editarla da 403. No hay borrado:
 // la baja es lógica (availableInCatalog = false), por PATCH o al editar con PUT. El
-// origen es siempre professional en este incremento; ai_generated llega con
-// RF-39.
+// origen de las que se dan de alta acá es siempre professional: las ai_generated las
+// crea recipeGeneration.service (T69).
 function createRecipeService({
   recipeRepository: repository,
   foodRepository: foods,
@@ -140,5 +140,8 @@ module.exports = createRecipeService({
   clinicalRuleRepository,
 });
 module.exports.createRecipeService = createRecipeService;
+module.exports.ingredientsError = ingredientsError;
+module.exports.FOOD_NOT_FOUND_MESSAGE = FOOD_NOT_FOUND_MESSAGE;
+module.exports.FOOD_INACTIVE_MESSAGE = FOOD_INACTIVE_MESSAGE;
 module.exports.RECIPE_NOT_FOUND_MESSAGE = RECIPE_NOT_FOUND_MESSAGE;
 module.exports.COMMON_READ_ONLY_MESSAGE = COMMON_READ_ONLY_MESSAGE;

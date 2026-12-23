@@ -329,7 +329,7 @@ describe('plan.repository — filtro por nutricionista en cada consulta', () => 
     });
     const [first, second] = prisma.plan.findFirst.mock.calls.map(([query]) => query);
     expect(first.where).toEqual({ id: 'plan-1', patientId: 'p-1', nutritionistId: 'nutri-1' });
-    expect(first.select.aiGenerations.where).toEqual({ result: 'success' });
+    expect(first.select.aiGenerations.where).toEqual({ type: 'plan', result: 'success' });
     expect(first.select._count.select.citations).toEqual({ where: { removedAt: { not: null } } });
     expect(second.where).toEqual({ id: 'plan-0', patientId: 'p-1', nutritionistId: 'nutri-1' });
   });

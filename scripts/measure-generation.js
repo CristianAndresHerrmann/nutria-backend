@@ -919,7 +919,7 @@ async function generateOnce(apiUrl, token, prisma, own, clinicalCase, iteration,
   const row = { caseCode: code, iteration, ...(patientGoal != null ? { patientGoal } : {}), status, totalMs };
   let trace = null;
   if (status === 201) {
-    trace = await prisma.aiGeneration.findFirst({ where: { planId: json.id } });
+    trace = await prisma.aiGeneration.findFirst({ where: { planId: json.id, type: 'plan' } });
     const findings = json.findings ?? [];
     Object.assign(row, {
       planId: json.id,

@@ -592,5 +592,61 @@
         }
       }
     }
+  },
+  "GenerateRecipeInput": {
+    "description": "La comida del borrador para la que se pide la receta.",
+    "properties": {
+      "mealType": {
+        "example": "lunch"
+      }
+    }
+  },
+  "GeneratedRecipeInput": {
+    "description": "La receta como la dejó el profesional, con los campos del alta de una receta. El dueño y el origen no se mandan: salen del token y del servidor.",
+    "properties": {
+      "name": {
+        "example": "Ensalada de arroz y atún"
+      },
+      "preparation": {
+        "example": "1. Hervir el arroz.\n2. Mezclar con el atún."
+      },
+      "finalNote": {
+        "example": "Se conserva en heladera hasta el día siguiente."
+      },
+      "timeMinutes": {
+        "example": 25
+      },
+      "purchasePlace": {
+        "example": "Supermercado"
+      },
+      "mealTypes": {
+        "description": "Uno o más tipos de comida, sin repetir.",
+        "example": [
+          "lunch",
+          "dinner"
+        ],
+        "uniqueItems": true
+      },
+      "ingredients": {
+        "description": "Uno o más alimentos del catálogo, nunca texto libre, sin repetir un alimento. El orden es la posición en la lista. Un error en cualquier ingrediente se informa en `details.fields.ingredients`.",
+        "items": {
+          "properties": {
+            "foodId": {
+              "description": "Alimento común o privado propio, vigente. Uno inexistente, privado de otro o dado de baja da 400."
+            },
+            "quantityDescription": {
+              "example": "1 taza cocida"
+            }
+          }
+        }
+      },
+      "generationId": {
+        "description": "El `generationId` de la propuesta."
+      },
+      "saveToCatalog": {
+        "description": "`true` para dejarla además disponible en el catálogo propio.",
+        "example": false
+      }
+    }
   }
 }
