@@ -11,10 +11,11 @@ const { validatePlan } = require('../domain/reglas/validatePlan');
 const PLAN_NOT_FOUND_MESSAGE = 'Plan no encontrado';
 
 // Lo que define a un hallazgo, sin su id ni su fecha.
-function findingSignature({ type, severity, optionId, optionItemId, patientConditionId, clinicalRuleId, message }) {
+function findingSignature({ type, severity, mealId, optionId, optionItemId, patientConditionId, clinicalRuleId, message }) {
   return JSON.stringify([
     type,
     severity,
+    mealId ?? null,
     optionId ?? null,
     optionItemId ?? null,
     patientConditionId ?? null,

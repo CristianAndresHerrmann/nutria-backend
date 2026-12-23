@@ -374,6 +374,45 @@ describe('Edición del borrador — API real + Postgres (T40, RF-46)', () => {
     expect(reopened.findings[0].patientConditionId).toBe(condition.body.id);
   });
 
+  it('avisa receta repetida, opción idéntica y pocas opciones; corregirlas quita los avisos (T84, R-07 a R-09)', async () => {
+    const path = `/patients/${owner.patient.id}/plans/${records.plan.id}`;
+    const names = ['uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis'];
+    const foods = [];
+    for (const name of names) foods.push(await prisma.food.create({ data: { name: `Alimento ficticio ${name}`, foodGroupId: catalog.group.id } }));
+    const recipe = await recipes.create(owner.nutritionist.id, { name: 'Receta ficticia repetida' }, [{ foodId: foods[0].id }], ['breakfast', 'afternoon_snack']);
+    const food = (index) => ({ items: [{ type: 'food', foodId: foods[index].id }] });
+    const withRecipe = { items: [{ type: 'recipe', recipeId: recipe.id }] };
+    const VARIETY = ['repeated_recipe', 'identical_option', 'few_options'];
+    const variety = ({ findings }) => findings.filter(({ type }) => VARIETY.includes(type));
+    const save = (meals) => request(path, owner.nutritionist, 'PUT', { meals, citationIds: [] });
+
+    const repeated = await save([
+      { mealType: 'breakfast', options: [withRecipe, food(1), food(2)] },
+      { mealType: 'afternoon_snack', options: [withRecipe, food(2)] },
+    ]);
+    expect(repeated.status).toBe(200);
+    const snack = repeated.body.meals.find(({ mealType }) => mealType === 'afternoon_snack');
+    expect(variety(repeated.body).map(({ type, severity, mealId, optionId, optionItemId }) => [type, severity, mealId ?? optionId ?? optionItemId])).toEqual([
+      ['repeated_recipe', 'warning', snack.options[0].items[0].id],
+      ['identical_option', 'warning', snack.options[1].id],
+      ['few_options', 'warning', snack.id],
+    ]);
+    // Reabrir sin cambios conserva los hallazgos, con sus ids.
+    expect((await request(path)).body.findings).toEqual(repeated.body.findings);
+
+    const fixed = await save([
+      { mealType: 'breakfast', options: [withRecipe, food(1), food(2)] },
+      { mealType: 'afternoon_snack', options: [food(3), food(4), food(5)] },
+    ]);
+    expect(variety(fixed.body)).toEqual([]);
+
+    // Son avisos: el plan se aprueba igual.
+    await save([{ mealType: 'breakfast', options: [food(1), food(1)] }]);
+    const approved = await request(`${path}/approve`, owner.nutritionist, 'POST', {});
+    expect(approved.status).toBe(200);
+    expect(variety(approved.body).map(({ type }) => type)).toEqual(['identical_option', 'few_options']);
+  });
+
   it('las reglas de las patologías del paciente se guardan como hallazgos con su regla (T35)', async () => {
     const path = `/patients/${owner.patient.id}/plans/${records.plan.id}`;
     const moderated = await prisma.food.create({ data: { name: 'Alimento a moderar ficticio', foodGroupId: catalog.group.id } });

@@ -1,4 +1,5 @@
 const { itemCategories } = require('../src/domain/reglas/itemCategories');
+const { MIN_OPTIONS_PER_MEAL } = require('../src/domain/reglas/planVariety');
 const { EQUIPMENT_BY_COOKING_METHOD } = require('../src/utils/recipeConditionFilter');
 
 // Métricas de una propuesta generada para measure-generation (T58; Plan, Inc. 4:
@@ -44,6 +45,14 @@ function optionKinds(plan, incompleteOptionIds = new Set()) {
     }
   }
   return byMeal;
+}
+
+// Comidas que no llegan al mínimo de opciones (R-09, T84). Sale de optionKinds, que
+// está guardado en cada corrida, y no de los hallazgos: así se puede comparar con las
+// anteriores a la regla.
+function mealsBelowMinimum(kindsByMeal, minimum = MIN_OPTIONS_PER_MEAL) {
+  const counts = Object.values(kindsByMeal);
+  return { meals: counts.length, below: counts.filter(({ options }) => options < minimum).length };
 }
 
 // Las opciones con un hallazgo de composición, por el optionId del hallazgo.
@@ -153,6 +162,7 @@ module.exports = {
   MEAL_TYPES,
   COMPARED_CATEGORIES,
   optionKinds,
+  mealsBelowMinimum,
   incompleteOptions,
   recipeRepeats,
   feasibility,

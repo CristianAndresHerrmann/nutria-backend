@@ -6,6 +6,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Added
 
+- **Avisos de variedad del plan** (T84; R-07 a R-09, DA-72; RF-34, RF-44, RF-46). Migración `agrega_hallazgos_de_variedad_del_plan`. Son advertencias: no impiden aprobar.
+  - `repeated_recipe` (ítem): la receta ya está en otra opción del plan, de la misma comida o de otra.
+  - `identical_option` (opción): los mismos ítems que otra opción, sin importar el orden ni la descripción. No evalúa opciones con recetas, que ya avisa el anterior.
+  - `few_options` (comida): menos de 3 opciones con ítems. Señala la comida con la columna nueva `finding.meal_id`, que viaja como `mealId` en `Finding`.
+  - `finding_origin_chk` controla qué señala cada tipo.
+  - Valen para la propuesta de la IA y para la edición manual. Un borrador anterior los suma al abrirlo; un plan aprobado conserva los suyos.
+  - `measure-generation` cuenta los tres y compara las "Comidas con menos de 3 opciones", también contra corridas anteriores. "Sin ningún hallazgo" deja de ser comparable con ellas.
+  - Pruebas: `planVariety.test.js` y `validatePlan.test.js` (disparan y no disparan); contra Postgres, el CHECK de cada tipo, y la edición que genera los tres avisos, los corrige y aprueba con avisos.
 - **Generación de recetas con IA para un borrador** (T69; DA-70, DA-53; RF-39, RF-41, RF-43, RNF-05, RNF-07). Migración `agrega_generacion_de_recetas`. **Requiere** `nutria-ia` 0.3.0.
   - `POST /patients/:id/plans/:planId/recipes/generate` (`{ mealType }`) devuelve la propuesta con sus hallazgos y guarda solo la traza. Un plan ajeno da 404, y uno aprobado, `409 PLAN_APPROVED`.
   - `POST /patients/:id/plans/:planId/recipes` guarda la receta como la dejó el profesional: privada, con `origin` `ai_generated` y fuera del catálogo, salvo `saveToCatalog: true`. La revalida: con un bloqueo responde `409 RECIPE_HAS_BLOCKING_FINDINGS` y no guarda nada. Una propuesta se usa una sola vez (`409 RECIPE_PROPOSAL_ALREADY_USED`).
@@ -177,6 +185,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Fixed
 
+- **Redacción de los avisos de composición** (T84). Decían "proteína y hidrato" y ahora dicen "proteína e hidrato". Un borrador se corrige al abrirlo; un plan aprobado conserva el texto con el que se aprobó.
 - **Pruebas inestables** (T85).
   - La prueba del límite de generaciones (`src/app.test.js`) fija su propio límite. Antes generaba tantos planes como dijera `PLAN_GENERATION_RATE_LIMIT_MAX`, y con el valor alto que se usa para medir superaba los 5 s y fallaba siempre.
   - La prueba del seed (`scripts/seed.int.test.js`) tiene un tope propio de 90 s, y de 30 s por cada corrida del seed. Con los 15 s de la suite fallaba a veces por tiempo.

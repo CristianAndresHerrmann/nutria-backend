@@ -361,6 +361,7 @@ describe('measure-generation — medición de la generación (T41)', () => {
       expect(report).toMatch(/^\| Sin bloqueantes \(sobre intentos\) \| 0 % \| 100 % \| \+100 pp \| \+60,\d a \+100 pp \| Sí \|$/m);
       expect(report).toMatch(/^\| Válidas \| 100 % \| 100 % \| 0 pp \| -27,\d a \+27,\d pp \| No \|$/m);
       expect(report).toContain('| Armadas incompletas | — | — | — | — | — |');
+      expect(report).toContain('| Comidas con menos de 3 opciones |');
       expect(report).toContain('- C1 · Sin bloqueantes (sobre intentos): 0 % → 100 %');
       expect(report).toContain('Total P95 (ms), depende del horario');
     });

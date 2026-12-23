@@ -1,4 +1,8 @@
-const { validatePlan } = require('../../src/domain/reglas/validatePlan');
+const { validatePlan: validateWholePlan } = require('../../src/domain/reglas/validatePlan');
+
+// Los planes de prueba tienen una sola opción por comida: el aviso de pocas opciones
+// (R-09) sale siempre y no depende de las condiciones que se prueban acá.
+const validatePlan = (input) => validateWholePlan(input).filter(({ type }) => type !== 'few_options');
 const { allowedCatalog, CONTRACT_LIMITS } = require('../../src/domain/generacion/allowedCatalog');
 const { recipesForPatient } = require('../../src/utils/recipeConditionFilter');
 const { descendantIds } = require('../../src/utils/foodGroupTree');

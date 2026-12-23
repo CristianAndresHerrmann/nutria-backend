@@ -177,10 +177,11 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
     ]);
 
     // El almuerzo tiene proteína y verdura pero no hidrato: advertencia de
-    // composición. El texto libre bloquea.
+    // composición. El texto libre bloquea. Una sola opción advierte (R-09).
     expect(data.findings.map(({ type, severity }) => [type, severity])).toEqual([
       ['unrecognized_item', 'blocking'],
       ['composition', 'warning'],
+      ['few_options', 'warning'],
     ]);
     expect(data.findings[0].optionItemId).toBe(items[2].id);
 
@@ -221,8 +222,8 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
     expect(proposal.meals[0].options[0]).not.toHaveProperty('id');
     expect(proposal.findings).toEqual({
       blocking: 1,
-      warning: 1,
-      byType: { composition: 1, unrecognized_item: 1 },
+      warning: 2,
+      byType: { composition: 1, few_options: 1, unrecognized_item: 1 },
     });
   });
 

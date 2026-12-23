@@ -150,6 +150,7 @@ describe('plan.service.get — el borrador se revalida al abrirlo (RF-46)', () =
     expect(plan.findings.map(({ type, patientConditionId }) => [type, patientConditionId])).toEqual([
       ['direct_condition', 'c-1'],
       ['composition', null],
+      ['few_options', null],
     ]);
   });
 
@@ -204,8 +205,9 @@ describe('plan.service.update — edición del borrador', () => {
       { order: 3, type: 'recipe', recipeId: 'tarta' },
       { order: 4, type: 'unrecognized', originalText: 'Mate cocido' },
     ]);
-    expect(data.findings.map(({ type }) => type)).toEqual(['unrecognized_item', 'composition']);
+    expect(data.findings.map(({ type }) => type)).toEqual(['unrecognized_item', 'composition', 'few_options']);
     expect(data.findings[0].optionItemId).toBe(data.meals[0].options[0].items[3].id);
+    expect(data.findings[2].mealId).toBe(data.meals[0].id);
   });
 
   it('un guardado parcial se conserva tal cual, sin completar nada (borrador)', async () => {
@@ -402,7 +404,10 @@ describe('plan.service.approve (RF-44 a RF-46, RF-53)', () => {
     expect(planRepository.approve).toHaveBeenCalledTimes(1);
     const [id, patientId, nutritionistId, data] = planRepository.approve.mock.calls[0];
     expect([id, patientId, nutritionistId]).toEqual(['plan-1', 'p-1', 'nutri-1']);
-    expect(data.findings.map(({ severity }) => severity)).toEqual(['warning']);
+    expect(data.findings.map(({ type, severity }) => [type, severity])).toEqual([
+      ['composition', 'warning'],
+      ['few_options', 'warning'],
+    ]);
     expect(data.expectedUpdatedAt).toBe(STORED_PLAN.updatedAt);
     expect(data.missingDataConfirmed).toBe(false);
   });
@@ -484,7 +489,7 @@ describe('plan.service.approve (RF-44 a RF-46, RF-53)', () => {
       removedCitationCount: 1,
       findings: {
         baseline: { blocking: 1 },
-        approved: { blocking: 0, warning: 1, byType: { composition: 1 } },
+        approved: { blocking: 0, warning: 2, byType: { composition: 1, few_options: 1 } },
       },
     });
     expect(modification.summary.meals[0].replaced).toEqual([

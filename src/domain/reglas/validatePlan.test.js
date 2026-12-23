@@ -1,4 +1,9 @@
-const { validatePlan, validationResult } = require('./validatePlan');
+const { validatePlan: validateWholePlan, validationResult } = require('./validatePlan');
+
+// Los planes de estas pruebas tienen una o dos opciones por comida, así que todos
+// avisan también por el mínimo (R-09). Las pruebas de las demás reglas lo dejan
+// afuera; las de R-09, el orden y finding_origin_chk usan validateWholePlan.
+const validatePlan = (input) => validateWholePlan(input).filter(({ type }) => type !== 'few_options');
 
 const GROUPS = [
   { id: 'carnes', parentId: null },
@@ -120,7 +125,7 @@ describe('validatePlan — motor de reglas v1', () => {
           optionId: 'o-1',
           optionItemId: null,
           patientConditionId: null,
-          message: 'Opción 1 de la cena: falta verdura y hidrato',
+          message: 'Opción 1 de la cena: falta verdura e hidrato',
         },
       ]);
     });
@@ -272,14 +277,59 @@ describe('validatePlan — motor de reglas v1', () => {
     });
   });
 
+  describe('variedad del plan (R-07 a R-09)', () => {
+    const lunchOption = (id, protein, order) =>
+      option(id, [foodItem(`${id}-verdura`, 'tomate'), foodItem(`${id}-proteina`, protein), foodItem(`${id}-hidrato`, 'arroz')], order);
+    const threeOptions = (prefix) => [lunchOption(`${prefix}1`, 'pollo', 1), lunchOption(`${prefix}2`, 'yogur', 2), lunchOption(`${prefix}3`, 'ricota', 3)];
+    const validate = (meals) => validateWholePlan({ plan: plan(meals), conditions: [], rules: [], catalog: CATALOG });
+
+    it('un plan sin repeticiones y con tres opciones por comida no suma hallazgos', () => {
+      expect(validate([{ id: 'almuerzo', mealType: 'lunch', options: threeOptions('a') }])).toEqual([]);
+    });
+
+    it('una comida que no está en el plan no avisa; una sin opciones, sí', () => {
+      const findings = validate([
+        { id: 'almuerzo', mealType: 'lunch', options: threeOptions('a') },
+        { id: 'cena', mealType: 'dinner', options: [] },
+      ]);
+
+      expect(findings.map(({ type, mealId }) => [type, mealId])).toEqual([['few_options', 'cena']]);
+    });
+
+    it('avisa la repetición en el orden del plan, aunque las comidas y las opciones lleguen desordenadas', () => {
+      const [first, second, third] = threeOptions('a');
+      const findings = validate([
+        { id: 'cena', mealType: 'dinner', options: [option('c2', [recipeItem('c2-receta', 'ensalada'), foodItem('c2-pan', 'pan')], 2), lunchOption('c1', 'pollo', 1)] },
+        {
+          id: 'almuerzo',
+          mealType: 'lunch',
+          options: [option('a4', [recipeItem('a4-receta', 'ensalada'), foodItem('a4-arroz', 'arroz')], 4), third, second, first],
+        },
+      ]);
+
+      expect(findings.map(({ type, optionId, optionItemId, mealId, message }) => [type, optionItemId ?? optionId ?? mealId, message])).toEqual([
+        ['identical_option', 'c1', 'Opción 1 de la cena: tiene los mismos ítems que la opción 1 del almuerzo'],
+        ['repeated_recipe', 'c2-receta', 'Receta Ensalada de pollo: ya está en la opción 4 del almuerzo'],
+        ['few_options', 'cena', 'Cena: tiene 2 opciones y se esperan al menos 3 para intercambiar'],
+      ]);
+      expect(validationResult(findings)).toBe('warnings');
+    });
+
+    it('validar dos veces el mismo plan da lo mismo: nada queda de una validación a la otra', () => {
+      const meals = [{ id: 'almuerzo', mealType: 'lunch', options: threeOptions('a') }];
+      expect(validate(meals)).toEqual(validate(meals));
+    });
+  });
+
   it('orden determinístico: comidas por tipo, opciones e ítems por posición, composición al final de la opción', () => {
     const lactoseIntolerance = { id: 'c-1', type: 'intolerance', foodId: null, foodGroupId: 'lacteos', food: null, foodGroup: { name: 'Lácteos' } };
     const diabetes = { id: 'c-2', type: 'pathology', pathologyId: 'diabetes', foodId: null, foodGroupId: null, pathology: { name: 'Diabetes' } };
 
-    const findings = validatePlan({
+    const findings = validateWholePlan({
       plan: plan([
-        { mealType: 'dinner', options: [option('o-cena', [foodItem('i-tomate', 'tomate')])] },
+        { id: 'cena', mealType: 'dinner', options: [option('o-cena', [foodItem('i-tomate', 'tomate')])] },
         {
+          id: 'desayuno',
           mealType: 'breakfast',
           options: [
             {
@@ -298,12 +348,14 @@ describe('validatePlan — motor de reglas v1', () => {
       catalog: CATALOG,
     });
 
-    expect(findings.map(({ type, optionId, optionItemId }) => [type, optionId ?? optionItemId])).toEqual([
+    expect(findings.map(({ type, optionId, optionItemId, mealId }) => [type, optionId ?? optionItemId ?? mealId])).toEqual([
       ['direct_condition', 'i-leche'],
       ['pathology_rule', 'i-leche'],
       ['unrecognized_item', 'i-x'],
       ['composition', 'o-desayuno'],
+      ['few_options', 'desayuno'],
       ['composition', 'o-cena'],
+      ['few_options', 'cena'],
     ]);
   });
 
@@ -312,34 +364,46 @@ describe('validatePlan — motor de reglas v1', () => {
       { id: 'c-1', type: 'rejection', foodId: 'pollo', foodGroupId: null, food: { name: 'Pollo' }, foodGroup: null },
       { id: 'c-2', type: 'pathology', pathologyId: 'diabetes', foodId: null, foodGroupId: null, pathology: { name: 'Diabetes' } },
     ];
-    const findings = validatePlan({
+    const findings = validateWholePlan({
       plan: plan([
-        { mealType: 'lunch', options: [option('o-1', [foodItem('i-pollo', 'pollo'), unrecognizedItem('i-x', 'fideos')])] },
-        { mealType: 'breakfast', options: [option('o-2', [recipeItem('i-ensalada', 'ensalada'), foodItem('i-pan', 'pan')])] },
+        { id: 'almuerzo', mealType: 'lunch', options: [option('o-1', [foodItem('i-pollo', 'pollo'), unrecognizedItem('i-x', 'fideos')])] },
+        {
+          id: 'cena',
+          mealType: 'dinner',
+          options: [option('o-3', [foodItem('i-pollo2', 'pollo'), unrecognizedItem('i-x2', 'fideos')], 1), option('o-4', [recipeItem('i-ensalada2', 'ensalada')], 2)],
+        },
+        { id: 'desayuno', mealType: 'breakfast', options: [option('o-2', [recipeItem('i-ensalada', 'ensalada'), foodItem('i-pan', 'pan')])] },
       ]),
       conditions,
       rules: [{ id: 'r-1', pathologyId: 'diabetes', foodId: null, foodGroupId: 'carnes', severity: 'prohibited', source: 'Fuente, p. 1' }],
       catalog: CATALOG,
     });
 
-    // Solo el hallazgo de patología lleva la regla.
+    // Solo el hallazgo de patología lleva la regla, y solo el de pocas opciones, la comida.
     const SHAPES = {
       direct_condition: { optionId: null, optionItemId: expect.any(String), patientConditionId: expect.any(String) },
       pathology_rule: { optionId: null, optionItemId: expect.any(String), patientConditionId: null, clinicalRuleId: expect.any(String) },
       unrecognized_item: { optionId: null, optionItemId: expect.any(String), patientConditionId: null },
       meal_type_mismatch: { optionId: null, optionItemId: expect.any(String), patientConditionId: null },
       composition: { optionId: expect.any(String), optionItemId: null, patientConditionId: null },
+      repeated_recipe: { optionId: null, optionItemId: expect.any(String), patientConditionId: null },
+      identical_option: { optionId: expect.any(String), optionItemId: null, patientConditionId: null },
+      few_options: { mealId: expect.any(String), optionId: null, optionItemId: null, patientConditionId: null },
     };
     expect([...new Set(findings.map(({ type }) => type))].sort()).toEqual([
       'composition',
       'direct_condition',
+      'few_options',
+      'identical_option',
       'meal_type_mismatch',
       'pathology_rule',
+      'repeated_recipe',
       'unrecognized_item',
     ]);
     for (const finding of findings) {
       expect(finding).toMatchObject(SHAPES[finding.type]);
       if (finding.type !== 'pathology_rule') expect(finding).not.toHaveProperty('clinicalRuleId');
+      if (finding.type !== 'few_options') expect(finding).not.toHaveProperty('mealId');
     }
   });
 

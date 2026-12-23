@@ -82,6 +82,19 @@ describe('plan.serializer — orden de los hallazgos', () => {
     ]);
   });
 
+  it('un hallazgo de la comida va al final de su comida (R-09)', () => {
+    const meals = PLAN.meals.map((meal) => ({ ...meal, id: `comida-${meal.mealType}` }));
+    const findings = [
+      finding('merienda-item', 'unrecognized_item', 'm1-i1'),
+      { id: 'desayuno-pocas', type: 'few_options', mealId: 'comida-breakfast', optionId: null, optionItemId: null, message: 'Desayuno' },
+      finding('desayuno-2-composicion', 'composition', 'd2'),
+    ];
+
+    const { findings: sorted } = serializePlan({ ...PLAN, meals, findings });
+
+    expect(sorted.map(({ id }) => id)).toEqual(['desayuno-2-composicion', 'desayuno-pocas', 'merienda-item']);
+  });
+
   it('dos hallazgos del mismo ítem y tipo se ordenan por mensaje, y uno que no se ubica va al final', () => {
     const findings = [
       finding('huerfano', 'direct_condition', 'no-existe'),

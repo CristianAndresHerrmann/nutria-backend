@@ -6,13 +6,15 @@ const MEAL_ORDER = Object.values(MealType);
 // Los hallazgos de un mismo guardado comparten detected_at, así que la base no
 // los devuelve en un orden útil. Se ordenan como los produce el motor de reglas
 // (validatePlan.js): por comida, opción e ítem; dentro de un ítem, el no
-// reconocido primero; la composición al final de su opción. Un hallazgo que no
-// se puede ubicar en el plan va al final.
+// reconocido primero; los de la opción, al final de su opción, y los de la comida,
+// al final de su comida. Un hallazgo que no se puede ubicar en el plan va al final.
 function findingSortKey(plan) {
+  const mealPositions = new Map();
   const optionPositions = new Map();
   const itemPositions = new Map();
   for (const meal of plan.meals ?? []) {
     const mealIndex = MEAL_ORDER.indexOf(meal.mealType);
+    mealPositions.set(meal.id, mealIndex);
     for (const option of meal.options) {
       optionPositions.set(option.id, [mealIndex, option.order]);
       for (const item of option.items) itemPositions.set(item.id, [mealIndex, option.order, item.order]);
@@ -26,6 +28,9 @@ function findingSortKey(plan) {
     }
     if (finding.optionId && optionPositions.has(finding.optionId)) {
       return [...optionPositions.get(finding.optionId), Infinity, 0];
+    }
+    if (finding.mealId && mealPositions.has(finding.mealId)) {
+      return [mealPositions.get(finding.mealId), Infinity, Infinity, 0];
     }
     return [Infinity, Infinity, Infinity, Infinity];
   };
