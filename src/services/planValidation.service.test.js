@@ -13,6 +13,7 @@ const PLAN = {
   nutritionistId: 'nutri-1',
   meals: [
     {
+      id: 'm-1',
       mealType: 'breakfast',
       options: [
         {
@@ -83,6 +84,7 @@ describe('planValidation.service.revalidate (RF-46)', () => {
       ['direct_condition', 'plan-1'],
       ['unrecognized_item', 'plan-1'],
       ['composition', 'plan-1'],
+      ['few_options', 'plan-1'],
     ]);
     expect(planRepository.findingsByPlan.get('plan-1')).toEqual(findings);
   });
@@ -102,7 +104,7 @@ describe('planValidation.service.revalidate (RF-46)', () => {
     await service.revalidate('p-1', 'plan-1', 'nutri-1');
     await service.revalidate('p-1', 'plan-1', 'nutri-1');
 
-    expect(planRepository.findingsByPlan.get('plan-1')).toHaveLength(3);
+    expect(planRepository.findingsByPlan.get('plan-1')).toHaveLength(4);
   });
 
   it('abrir de nuevo un plan sin cambios no reescribe los hallazgos y conserva sus ids', async () => {
@@ -125,7 +127,7 @@ describe('planValidation.service.revalidate (RF-46)', () => {
 
     expect(planRepository.replaceFindings).toHaveBeenCalledTimes(2);
 
-    expect(planRepository.findingsByPlan.get('plan-1').map(({ type }) => type)).toEqual(['unrecognized_item', 'composition']);
+    expect(planRepository.findingsByPlan.get('plan-1').map(({ type }) => type)).toEqual(['unrecognized_item', 'composition', 'few_options']);
   });
 
   it('carga las reglas de las patologías del paciente y las evalúa (T35)', async () => {
@@ -140,6 +142,7 @@ describe('planValidation.service.revalidate (RF-46)', () => {
       ['pathology_rule', 'warning', 'r-1'],
       ['unrecognized_item', 'blocking', undefined],
       ['composition', 'warning', undefined],
+      ['few_options', 'warning', undefined],
     ]);
   });
 
@@ -153,6 +156,18 @@ describe('planValidation.service.revalidate (RF-46)', () => {
 
     expect(planRepository.replaceFindings).toHaveBeenCalledTimes(2);
     expect(planRepository.findingsByPlan.get('plan-1').find(({ type }) => type === 'pathology_rule').clinicalRuleId).toBe('r-2');
+  });
+
+  it('dos hallazgos que difieren solo en la comida son distintos: se reescriben (R-09)', async () => {
+    const { service, planRepository } = setup();
+
+    await service.revalidate('p-1', 'plan-1', 'nutri-1');
+    const stored = planRepository.findingsByPlan.get('plan-1');
+    planRepository.findingsByPlan.set('plan-1', stored.map((finding) => (finding.mealId ? { ...finding, mealId: 'm-otra' } : finding)));
+    await service.revalidate('p-1', 'plan-1', 'nutri-1');
+
+    expect(planRepository.replaceFindings).toHaveBeenCalledTimes(2);
+    expect(planRepository.findingsByPlan.get('plan-1').find(({ type }) => type === 'few_options').mealId).toBe('m-1');
   });
 
   it('un plan de otro nutricionista da 404 y no escribe nada', async () => {
@@ -175,7 +190,7 @@ describe('planValidation.service.revalidate (RF-46)', () => {
     const plan = await service.revalidate('p-1', 'plan-1', 'nutri-1');
 
     expect(plan).toMatchObject({ id: 'plan-1', meals: PLAN.meals });
-    expect(plan.findings).toHaveLength(3);
+    expect(plan.findings).toHaveLength(4);
   });
 });
 
@@ -186,7 +201,7 @@ describe('planValidation.service.computeFindings', () => {
     const inputs = await service.loadInputs('p-1', 'nutri-1');
     const findings = service.computeFindings(PLAN, inputs);
 
-    expect(findings.map(({ type }) => type)).toEqual(['direct_condition', 'unrecognized_item', 'composition']);
+    expect(findings.map(({ type }) => type)).toEqual(['direct_condition', 'unrecognized_item', 'composition', 'few_options']);
     expect(planRepository.replaceFindings).not.toHaveBeenCalled();
   });
 });

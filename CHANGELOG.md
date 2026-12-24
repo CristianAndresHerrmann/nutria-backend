@@ -2,10 +2,138 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y [Semantic Versioning](https://semver.org/lang/es/).
 
-## Unreleased
+## [0.0.4] - 2026-12-24
+
+Incremento 4 (ver `docs/cierre-incremento-4.md` en el repo raíz).
 
 ### Added
 
+- **El CD a staging falla si el RAG no está disponible** (T78; DA-55). Step "RAG disponible" de `cd-staging.yml`: lee `ia.rag` de `/health/ia` y falla si no viene informado, si está deshabilitado, si no responden la base del corpus o el modelo de embeddings, o si no hay fragmentos. El README suma la carga del corpus en la VM y qué reemplaza el seed.
+- **Avisos de variedad del plan** (T84; R-07 a R-09, DA-72; RF-34, RF-44, RF-46). Migración `agrega_hallazgos_de_variedad_del_plan`. Son advertencias: no impiden aprobar.
+  - `repeated_recipe` (ítem): la receta ya está en otra opción del plan, de la misma comida o de otra.
+  - `identical_option` (opción): los mismos ítems que otra opción, sin importar el orden ni la descripción. No evalúa opciones con recetas, que ya avisa el anterior.
+  - `few_options` (comida): menos de 3 opciones con ítems. Señala la comida con la columna nueva `finding.meal_id`, que viaja como `mealId` en `Finding`.
+  - `finding_origin_chk` controla qué señala cada tipo.
+  - Valen para la propuesta de la IA y para la edición manual. Un borrador anterior los suma al abrirlo; un plan aprobado conserva los suyos.
+  - `measure-generation` cuenta los tres y compara las "Comidas con menos de 3 opciones", también contra corridas anteriores. "Sin ningún hallazgo" deja de ser comparable con ellas.
+  - Pruebas: `planVariety.test.js` y `validatePlan.test.js` (disparan y no disparan); contra Postgres, el CHECK de cada tipo, y la edición que genera los tres avisos, los corrige y aprueba con avisos.
+- **Generación de recetas con IA para un borrador** (T69; DA-70, DA-53; RF-39, RF-41, RF-43, RNF-05, RNF-07). Migración `agrega_generacion_de_recetas`. **Requiere** `nutria-ia` 0.3.0.
+  - `POST /patients/:id/plans/:planId/recipes/generate` (`{ mealType }`) devuelve la propuesta con sus hallazgos y guarda solo la traza. Un plan ajeno da 404, y uno aprobado, `409 PLAN_APPROVED`.
+  - `POST /patients/:id/plans/:planId/recipes` guarda la receta como la dejó el profesional: privada, con `origin` `ai_generated` y fuera del catálogo, salvo `saveToCatalog: true`. La revalida: con un bloqueo responde `409 RECIPE_HAS_BLOCKING_FINDINGS` y no guarda nada. Una propuesta se usa una sola vez (`409 RECIPE_PROPOSAL_ALREADY_USED`).
+  - El borrador acepta una receta fuera del catálogo si se generó para ese plan.
+  - `ai_generation` suma `type` (`plan` por defecto) y `recipe_id`. CHECK `ai_generation_recipe_chk` nuevo, y `ai_generation_plan_chk` exige el plan en toda generación de receta. La generación, la traza y la línea base de un plan filtran por `type = plan`.
+  - Límite propio: `RECIPE_GENERATION_RATE_LIMIT_MAX` y `RECIPE_GENERATION_RATE_LIMIT_WINDOW_MS`, 20 por hora por defecto.
+  - Lo común con la generación del plan pasa a `services/generationCall.js` y `domain/generacion/contextParts.js`, sin cambios en lo que se envía.
+  - Pruebas: contexto sin datos identificatorios, catálogo permitido, hallazgos, propuestas inválidas, trazas de fallas y límite; contra Postgres, el plan que conserva su traza y su línea base, el aislamiento, los CHECK y dos incorporaciones simultáneas.
+- **Pruebas E2E en los PR** (T75; DA-69). `.github/workflows/e2e.yml` corre en cada PR las pruebas de extremo a extremo del repo raíz, con este repo en el commit del PR: login, ficha del paciente con su primera consulta, receta propia, bloqueo por una alergia nueva, y generar una propuesta, corregir su bloqueo, aprobar, crear un plan nuevo y exportar a PDF. Sin secrets y con el proveedor de IA simulado. No forma parte de `ci.yml`, así que el despliegue a staging no lo espera.
+- **Exportación del plan aprobado a PDF** (T64; DA-68, DA-54; RF-32, RF-49, RF-50, RF-52, RF-53; RNF-05, RNF-12). Sin migración.
+  - `POST /patients/:id/plans/:planId/export` responde el PDF como descarga. Body opcional: `includeRecipes` e `includeNutritionist` (por defecto `true`) y `season` (`auto` por defecto, `autumn`, `winter`, `spring`, `summer` o `none`). Un plan ajeno responde 404, y un borrador, `409 PLAN_NOT_APPROVED`.
+  - La primera exportación completa `first_exported_at`; las siguientes no lo cambian. Si el PDF no se pudo generar, no se registra.
+  - Contenido, en A4 y con fuentes embebidas: carátula con la fecha de aprobación, método del plato, textos del plan, comidas con sus opciones, recomendaciones, frutas y verduras de estación y recetas con enlace desde cada opción. No incluye hallazgos, fuentes ni traza: la consulta (`findForExport`) no los trae.
+  - Los códigos de fragmento y el aviso interno de recomendaciones omitidas se quitan solo en el PDF (`src/domain/exportacion/patientText.js`); el texto guardado no cambia.
+  - `src/assets/plan/seasonalProduce.js`: listas de estación del Manual de la GAPA. La obra y la página quedan como comentario, no se imprimen.
+  - `GET` de un plan suma `updatedAt` en cada receta, y el CORS expone `Content-Disposition`.
+  - Dependencias: `pdfmake`, y `unpdf` solo para desarrollo.
+  - Pruebas: los cortes de estación, la limpieza de textos y el servicio; sobre PDF reales, las secciones, los márgenes, los cortes de página y el tamaño del plan más grande de T41 (menos de 500 KB); en `app.int.test.js`, la fecha que no cambia, el 404 y el 409.
+- **Recursos gráficos fijos del plan** (T70; DA-67; RF-33, RF-35). En `src/assets/plan/`, para el PDF de T64.
+  - Ilustración del método del plato y carátula A4, dibujos propios en SVG.
+  - `index.js` exporta los dos SVG y la posición de los campos de la carátula (nutricionista, paciente y fecha).
+  - La carátula no lleva la marca de NutrIA. El nombre de la nutricionista la encabeza y es opcional.
+- **HTTPS en el stack local** (T87). Traefik escucha en el 443 con un certificado de mkcert (`npm run certs` desde `nutria/`, en `traefik/certs/`, sin versionar) y redirige el 80 al 443, como en staging.
+  - `CORS_ORIGIN` por defecto, el `servers` del spec y la redirección de `swagger.local.nutria.com` pasan a `https://`. Un `.env` con `CORS_ORIGIN=http://local.nutria.com` hay que actualizarlo.
+  - `docker-compose.staging.yml` no monta el certificado local: la configuración resultante de staging no cambia.
+
+- **Objetivos múltiples, estado fisiológico y población del paciente** (T79; DA-64). Migraciones `agrega_categorias_de_objetivo` y `agrega_objetivos_multiples_y_estado_fisiologico`.
+  - `GoalCategory` suma `maintain_weight`, `gain_weight`, `gain_muscle`, `sports_performance` e `improve_habits`. `patient.goal_categories` (lista, por defecto vacía) reemplaza a `goal_category`: la migración copia el valor anterior y borra la columna. CHECK `patient_goal_categories_weight_chk`: a lo sumo una entre bajar, mantener y subir de peso.
+  - `patient` suma `physiological_state` (`pregnancy` o `lactation`), `physiological_state_since` y `physiological_state_until`. CHECKs `patient_physiological_state_since_chk` (estado e inicio van juntos), `patient_physiological_state_until_chk` (el fin no es anterior al inicio y no va sin estado) y `patient_physiological_state_pregnancy_chk` (en embarazo, la fecha probable de parto es obligatoria).
+  - Zod (`patient.schema.js`): `goalCategories` sin repetidos y con las de peso excluyentes; el estado con sus fechas, con error por campo. `calendarDate` en `common.schema.js`.
+  - `src/utils/age.js`: `ageBand` (niñez hasta 9 años, adolescencia de 10 a 17, persona mayor desde 60, en constantes), `currentPhysiologicalState` y `populationAt`.
+  - El contexto de la generación manda `goal_categories` y `population` (la franja y el estado vigentes a la fecha de la generación), nunca la fecha de nacimiento ni las del estado (RNF-07). Las pautas OBE (`componentes.js`) aplican si `goalCategories` incluye `lose_weight`; sin categorías, se cae al texto como antes. `recipePriority`, `adequacy-guidelines` y `measure-generation` usan la lista.
+  - Seed: C1 a C8 con categorías según su objetivo, y cuatro casos ficticios nuevos: C9 (persona mayor que quiere subir de peso, con un rechazo y una intolerancia), C10 (embarazo), C11 (lactancia) y C12 (adolescente con rendimiento deportivo). Las fechas de nacimiento y del estado fisiológico de los casos son relativas al día en que corre el seed, así cada caso conserva su edad y su población (las del 10/12/2026) y las mediciones siguen siendo comparables. Una prueba lo verifica con tres fechas distintas.
+  - Copia del contrato de IA (`src/schemas/fixtures/ia.openapi.json`) actualizada: `goal_categories` y `population`.
+  - Pruebas: schema, `age.test.js`, `buildContext.test.js` (sin fechas en el contexto), `adequacy-guidelines.test.js`, los casos del seed contra la matriz de reglas y sus candidatas, y en `app.int.test.js` el alta con las categorías y el estado, los `400` por campo y los rechazos de los CHECK.
+
+- **Modificaciones del profesional antes de aprobar y traza del plan** (T72; DA-62; RF-41, RF-42; RNF-05, RNF-11). Migración `agrega_modificaciones_del_profesional`.
+  - La generación guarda en `ai_generation.proposal` (jsonb) la propuesta tal como se creó el borrador: los siete textos, las comidas, las opciones y los ítems resueltos con sus nombres, y el conteo de los hallazgos iniciales (`proposalSnapshot`). CHECK `ai_generation_proposal_chk`: solo en una generación exitosa.
+  - La aprobación compara el plan con esa propuesta, o con el plan de origen si es una copia, y escribe una fila en `plan_modification` en la misma transacción: conservados, agregados, quitados y reemplazados, textos editados, citas quitadas, conteo de hallazgos de la línea base y de la aprobación, y el detalle por comida (`src/domain/trazabilidad/planModifications.js`). Un plan generado antes de T72 queda con línea base `unavailable`, sin conteos. El repositorio rechaza aprobar sin el registro. CHECK `plan_modification_baseline_chk` y `plan_modification_counts_chk`; `UNIQUE (plan_id)`.
+  - `GET /patients/:id/plans/:planId/trace` devuelve la generación completa (contexto enviado, respuesta cruda, recuperación y propuesta) y el registro, con `modifiedItemRatio` = (quitados + reemplazados) / línea base. Un plan de otro nutricionista o de otro paciente responde 404.
+  - Swagger: la ruta nueva y los esquemas `PlanTrace`, `PlanModificationItem` y `PlanFindingCounts`. La descripción de la aprobación menciona el registro.
+  - Pruebas: la comparación en `planModifications.test.js`; la foto de la propuesta en `planGeneration.service.test.js`; el registro según cada línea base y la traza en `plan.service.test.js`; el filtro de las consultas nuevas en `plan.repository.test.js`; en `plan.repository.int.test.js`, el registro en la transacción, la línea base de una copia, los CHECK, el `UNIQUE` y el borrado en cascada; en `planGeneration.service.int.test.js`, generar y aprobar sin cambios contra Postgres; en `app.int.test.js`, el recorrido generar → editar → aprobar → traza, la copia sin cambios, el plan sin propuesta y el aislamiento de la ruta; el serializer y la validación de la ruta.
+
+- **Aprobación, inmutabilidad y versionado del plan** (T63; DA-61; RF-41, RF-42, RF-44, RF-45, RF-46, RF-48, RF-53; RNF-05, RNF-11). Migración `agrega_aprobacion_y_versionado_del_plan`.
+  - `plan_status` suma `approved` (sin estado de revisión ni de entregado, RF-48). `plan` suma `version`, `previous_plan_id`, `approved_at`, `missing_data_confirmed_at` y `first_exported_at` (este último lo completa T64). La migración numera los planes existentes de cada paciente por fecha de creación.
+  - `version` numera los planes de cada paciente desde 1, generados o copiados, con `UNIQUE (patient_id, version)`. La fila del paciente se bloquea al calcularla, así dos generaciones simultáneas no repiten el número. Los borradores no se borran: quedan como historial.
+  - La FK compuesta `(previous_plan_id, patient_id, nutritionist_id) → plan(id, patient_id, nutritionist_id)`, con `NO ACTION`, impide vincular un plan de otro paciente o de otro nutricionista. CHECK `plan_approval_chk` (`approved_at` si y solo si `status = approved`), `plan_missing_data_confirmation_chk`, `plan_first_export_chk`, `plan_version_chk` y `plan_previous_plan_chk`.
+  - `POST /patients/:id/plans/:planId/approve` revalida el plan con las condiciones vigentes del paciente. Con un bloqueo responde `409 PLAN_HAS_BLOCKING_FINDINGS` (`details.blockingCount`) y guarda los hallazgos recién calculados; las advertencias no frenan. Sin patologías, alergias, intolerancias ni medicación exige `confirmMissingClinicalData: true` (si falta, `400` en el campo) y registra la fecha. Registra `approved_at`, y los hallazgos quedan como los del momento de la aprobación. Un plan ya aprobado responde `409 PLAN_APPROVED`; uno editado mientras se aprobaba, `409 PLAN_CHANGED`.
+  - Un plan aprobado es inmutable: `PUT` responde `409 PLAN_APPROVED`, y `replaceDraft`, `replaceFindings` y `approve` filtran por `status = draft` en el repositorio. `GET` no lo revalida.
+  - `POST /patients/:id/plans/:planId/copy` crea un borrador con la versión siguiente, vinculado al plan aprobado de origen, con los textos, comidas, opciones e ítems copiados (con las copias del catálogo de DA-16) y revalidado con las condiciones actuales. No copia las citas ni la traza de la generación. Un borrador no se copia, se edita: responde `409 PLAN_NOT_APPROVED`.
+  - `GET /patients/:id/plans` devuelve `version`, `approvedAt`, `previousPlan` y `current` (el último aprobado), de la versión más nueva a la más antigua. El detalle suma `version`, `previousPlanId`, `previousPlan`, `approvedAt`, `missingDataConfirmedAt` y `firstExportedAt`.
+  - Swagger: las dos operaciones nuevas, `PlanStatus`, `PlanVersion`, `PreviousPlan`, las respuestas `PlanApproved` y `PlanApprovalConflict`, y `ApprovePlanInput` generado del schema Zod.
+  - Pruebas: en `plan.service.test.js`, aprobar con bloqueo, con solo advertencias, sin datos clínicos con y sin confirmación, un plan ya aprobado o editado, editar un aprobado, copiar un aprobado, el rechazo de copiar un borrador y el plan vigente; en `plan.repository.test.js`, el filtro de `approve` y `createCopy` y el cálculo de la versión; en `plan.repository.int.test.js`, la numeración (también concurrente), la inmutabilidad en el repositorio, los CHECK, la FK del vínculo, el aislamiento y el borrado en cascada; en `app.int.test.js`, el recorrido generar → copiar el borrador (409) → editar → aprobar → crear plan nuevo y el aislamiento de las rutas nuevas; en `app.test.js`, la validación de la entrada.
+
+- **La sección de cada fragmento recuperado queda en la traza** (T51). `retrieval.fragments[].section`, que el servicio de IA manda desde su plantilla `plan_proposal_v12`, se acepta y se guarda en `ai_generation.retrieval`. Es opcional: una traza anterior no lo tiene. `measure-generation` la registra en los fragmentos de cada generación. La API no expone la recuperación, así que su contrato no cambia. Copia del contrato de IA (`src/schemas/fixtures/ia.openapi.json`) actualizada.
+- **Pautas de preferencia de la GAPA en la evaluación** (T51). `adequacy-guidelines.js` suma PA-GEN-12 a 16, que se aplican a todos los pacientes y solo informan, sin umbral:
+  - **PA-GEN-12:** de las grasas del plan, el % saludable (aceites, frutas oleosas, frutos secos y semillas) frente a grasas sólidas y mayonesa.
+  - **PA-GEN-13:** de las carnes rojas, el % de cortes magros (CM-06).
+  - **PA-GEN-14:** de los quesos, el % de blandos (CM-11, nuevo).
+  - **PA-GEN-15:** el % de opciones con consumo opcional, en total y por tipo: grasas sólidas o mayonesa, azúcar y dulces, galletitas dulces y pastelería.
+  - **PA-GEN-16:** el % de opciones con sal, caldo o fiambres, y el % de almuerzos y cenas con un condimento que reemplace la sal.
+
+  `foodRatio` mide ahora qué parte de un componente es de otro (por ejemplo, de las grasas, las saludables). Prueba en `adequacy-guidelines.test.js`. Fuentes y criterios en `docs/pautas-de-adecuacion.md`.
+- **Recetas candidatas ordenadas según lo que necesita el paciente** (T51, DA-60). `buildContext` ya no ordena las recetas por nombre: `src/domain/generacion/recipePriority.js` las agrupa por comida y, dentro de cada una, las ordena por tres niveles:
+  1. las pautas de las patologías y del objetivo del paciente, restando las recetas con algo que una regla de su patología modera;
+  2. sus preferencias (condiciones `preference` sobre un alimento o un grupo);
+  3. las pautas generales (suma lo que la GAPA prefiere, resta lo que pide limitar) y la composición esperada de la comida (DA-29).
+
+  A igual puntaje decide el azar (`Math.random`, inyectable). La IA elegía en buena parte por la posición en la lista; así, la posición dice cuánto le sirve la receta a ese paciente. No saca ni agrega recetas, y el contrato con `nutria-ia` no cambia. `planGeneration.service` le pasa la jerarquía completa de grupos y las reglas que moderan. Pruebas en `recipePriority.test.js` y `buildContext.test.js`.
+- **Componentes de las pautas compartidos** (T51, DA-60). Qué cuenta para cada pauta pasa de `scripts/adequacy-guidelines.js` a `src/domain/pautas/componentes.js`, que usan la generación y la evaluación. Integral (CM-04) y descremado (CM-05) pasan a ser reglas (un cereal con fibra, salvo las excepciones; "descremado" en el nombre, más la Ricota), así cuentan también los alimentos propios de cada nutricionista. Sobre el catálogo del seed dan las mismas listas (prueba en `adequacy-guidelines.test.js`).
+- **`measure-generation` cuenta los alimentos propios** (T51): cuántos ítems de alimentos propios de la cuenta de los casos tiene cada propuesta (`recipes.ownFoods`) y su columna en la tabla de recetas.
+- **Catálogo del seed alineado con las pautas** (T51):
+  - Alimento común *Queso fresco descremado*. Yogur natural y queso fresco pasan a descremados en 12 recetas comunes y 2 propias, con los mismos nombres.
+  - La nutricionista 1 suma el alimento propio *Galletas de arroz integral*, junto al *Kéfir* que ya tenía, y tres recetas propias de desayuno y merienda sin TACC, dos de ellas con ese alimento. Los alimentos propios pasan a `PRIVATE_FOODS` de `private-recipes.js`.
+  - Pescado graso: dos recetas comunes (caballa con papa y huevo; sardinas con papas) y dos propias (quinoa con caballa; caballa al horno con batata).
+  - Condimentos en lugar de sal (PA-GEN-16, PA-HTA-02): cada receta común y propia de almuerzo y cena lleva una hierba o especia. Se sumaron en 60 que no tenían ninguna (37 comunes y 23 propias), con la que corresponde a la preparación y nombrada en su paso. Un test del seed lo exige. En la medición, las opciones de almuerzo y cena con condimento pasan de 13,6 % a 80,9 %.
+  - El seed carga los alimentos propios antes que las recetas propias, para que estas puedan usarlos. Pruebas de las recetas del seed con los alimentos propios.
+  - *Galletas de arroz integral* cuenta como integral por la regla de CM-04 y como sin gluten por la lista de PA-CEL-02. El evaluador no exige que esté en el catálogo (`ACCOUNT_FOODS`), porque otra cuenta no la ve.
+
+- **`measure-generation` mide el RAG** (T51; DA-55). Por generación guarda:
+  - la recuperación de la traza: estado, motivo, duración y fragmentos con su documento y página;
+  - las citas del plan, leídas de `plan_citation`, y los dos textos que pueden citar;
+  - cuántos textos de la IA tienen una marca de cita entre corchetes;
+  - si una salida inválida se rechazó por sus citas. Repite sobre la respuesta cruda el control de existencia de `nutria-ia`.
+
+  Una generación con la recuperación `unavailable` cuenta como falla de la corrida (DA-55, punto 5). Se agregan dos tablas:
+  - **Recuperación y citas:** estados, P95 de la recuperación, fragmentos, rechazadas por citas con su intervalo, propuestas con citas y con marcas.
+  - **Diagnóstico por etapa de cada pauta:** si llegó un fragmento de su página, si se citó, y el cumplimiento cuando llegó y cuando no. Las páginas de cada pauta están en `GUIDELINE_SOURCES` de `adequacy-guidelines.js`.
+
+  `--compare` suma el intervalo de Newcombe de la diferencia sobre todos los casos en común, y los tokens de salida, el overhead y la recuperación como informativos. `--from <json>` compara dos corridas guardadas sin generar. Pruebas en `measure-generation.test.js`.
+
+- **Traza de la recuperación y citas del plan** (T50; DA-55; RF-41, RNF-05, RNF-11). Migración `agrega_recuperacion_y_citas_del_plan`.
+  - `ai_generation` guarda la recuperación que devuelve el servicio de IA tal como llega, en `retrieval` (jsonb): estado, motivo, versión del corpus, modelo, versión de la consulta, consultas, duración y fragmentos con sus oraciones. El estado se repite en `retrieval_status`. Se guarda también en las generaciones fallidas que llegaron al proveedor (DA-31), incluidas las rechazadas por citas inválidas. CHECK `ai_generation_retrieval_chk`: las dos columnas presentes o las dos null (generación anterior a T50 o servicio sin RAG).
+  - Tabla `plan_citation`: cada cita del plan con el texto al que corresponde (`situational_diagnosis` o `contextual_recommendations`), la generación que la produjo, la obra, la página y las oraciones citadas. El texto citado lo arma el backend con `retrieval.fragments[].sentences` (`src/domain/generacion/citations.js`), sin consultar la base del corpus. CHECK `plan_citation_sentences_chk`.
+  - `GET` y `PUT /patients/:id/plans/:planId` devuelven `citations` (las vigentes, con `field` en camelCase, obra, página y oraciones) y `generation.retrievalStatus`. El motivo, los fragmentos y el resto de la recuperación quedan en la base.
+  - `PUT /patients/:id/plans/:planId` exige `citationIds`, las citas vigentes que se conservan. Una que no va se marca con `removed_at` y no se borra, así la traza conserva la cita original. Editar los textos no toca las citas. Una cita de otro plan, ajena o ya quitada da `400` en `details.fields.citationIds`.
+  - Pruebas: `citations.test.js`; en `planGeneration.service.test.js`, la recuperación y las citas guardadas, el estado `unavailable` con su motivo y las fallas con su recuperación; en `plan.repository.int.test.js`, las citas colgadas de la traza, quitar una cita y editar el texto sin romper la traza, y los dos CHECK; en `app.int.test.js`, el recorrido por la API, lo que no viaja al cliente y el aislamiento de las citas entre nutricionistas.
+
+- **El backend acepta las citas y la recuperación del RAG** (T49; DA-55; DA-58). `iaProposal.schema.js` valida `proposal.citations[]` (estricta: `field` solo `situational_diagnosis` o `contextual_recommendations`, `fragment_code` `F<n>`, de 1 a 5 oraciones sin repetir; opcional, `[]` por defecto) y `generation.retrieval` (opcional, para un servicio de IA anterior). Además comprueba que cada cita nombre un fragmento de `retrieval.fragments` y oraciones que existan: si no, la generación es una salida inválida (`503 IA_UNAVAILABLE`, `invalid_output`), con su traza.
+  - `GET /health/ia` suma `ia.rag`, lo que informa el `/health` del servicio de IA (`null` si la versión no lo informa).
+  - Contrato de IA regenerado (`src/schemas/fixtures/ia.openapi.json`, versión 0.2.0). La prueba de contrato ignora el tope de entero seguro que Zod pone en los enteros.
+  - Pruebas en `planGeneration.service.test.js`: se acepta una respuesta con citas y recuperación; una cita con un código no enviado, una oración inexistente, un texto que no puede citar, oraciones repetidas, un código mal formado o sin recuperación es una salida inválida.
+
+- **Base del corpus del RAG separada de la operativa** (T47; DA-55, punto 8; DA-57). `postgres/bases-y-roles.sql`, idempotente, crea en el mismo Postgres la base `nutria_rag` con la extensión `vector` y sus dos roles, sin `SUPERUSER`, `CREATEDB` ni `CREATEROLE`: `nutria_rag` (dueño, para la ingesta) y `nutria_rag_lectura` (solo `SELECT`, con la sesión en solo lectura). Ninguna base da `CONNECT` a `PUBLIC`.
+  - Lo corre el servicio `postgres-setup` (perfil `tools`) con el administrador: `npm run db:bases` desde `nutria/`, al principio de `up`, `dev` y los comandos `db:*`, y `deploy-staging.sh` antes de cada despliegue, junto con el esquema de `nutria-ia` (servicio `ia-rag`).
+  - `ia` recibe solo `RAG_DATABASE_URL`, con el rol de lectura, y espera a `postgres` en estado healthy.
+  - El contenedor del backend ya no recibe `POSTGRES_PASSWORD` ni las contraseñas de los roles: `env_file` carga todo `.env`, y el compose las vacía en su `environment`.
+  - Prueba `scripts/database-isolation.int.test.js`: el rol del backend no es superusuario, su contenedor no tiene esas contraseñas, y Postgres le niega la conexión a `nutria_rag`.
+  - **Requiere** `BACKEND_DB_USER`, `BACKEND_DB_PASSWORD`, `RAG_DB_PASSWORD` y `RAG_DB_LECTURA_PASSWORD` en `.env`, también en la VM de staging **antes** de desplegar. Sin ellas, el compose no arranca.
+
+- **Límite de generaciones de plan por nutricionista** (T73, DA-53). `POST /patients/:id/plans/generate` acepta 20 generaciones por hora por nutricionista, configurables con `PLAN_GENERATION_RATE_LIMIT_MAX` y `PLAN_GENERATION_RATE_LIMIT_WINDOW_MS`. Superado el límite, responde `429 GENERATION_RATE_LIMITED` con `details.retryAfterSeconds`, sin llamar a la IA. El contador es por nutricionista del token: otro nutricionista no se ve afectado. Un body inválido no consume cupo; una generación que falla sí. El contador vive en memoria, como el del login, y se reinicia con el contenedor. `measure-generation` aborta la corrida si recibe ese 429, con un mensaje que indica qué variable subir.
+- **Matriz de reglas por patología ampliada con las guías del corpus** (T55, DA-51). Suma 11 reglas, todas `moderate` (advierten y no bloquean), cada una con su cita en `docs/reglas-clinicas.md`:
+  - **Hipertensión:** Aceitunas (Manual GAPA p. 48, "limitar") y Mayonesa, Mostaza y Kétchup (la misma cita que la salsa de soja).
+  - **Diabetes:** el grupo Fiambres y embutidos, Mayonesa, Kétchup, Mostaza, Salsa de soja y Chocolate (GPC DM2 p. 251, ultraprocesados), y Margarina (p. 252, grasas no saludables).
+  - **Celiaquía:** no cambia; la lista de alimentos con TACC se revisó y está completa.
+  - Las recetas candidatas no cambian. Por DA-43, a un paciente con diabetes o hipertensión no se le ofrecen a la IA los grupos que contienen lo que ahora se modera, por ejemplo "Carnes, pescados y huevos" en diabetes o "Frutas" en hipertensión. Sus subgrupos aptos sí se ofrecen.
+  - Sin migración: **requiere volver a correr el seed**, también en staging.
 - **`measure-generation` mide la validez nutricional de cada propuesta** (T58, DA-44). Sobre cada generación válida, con el catálogo del motor:
   - **Tipo de opción** por comida: con receta (y cuántas suman otros ítems) o armada.
   - **Recetas repetidas** en la misma propuesta, entre comidas y dentro de una comida.
@@ -35,6 +163,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 ### Changed
 
+- **El backend se conecta con un rol propio, sin superusuario** (T47, DA-57): `BACKEND_DB_USER`, dueño de la base operativa y de sus objetos, con `CREATEDB` para la base sombra de `prisma migrate dev` y para `nutria_test`. `POSTGRES_USER` queda solo para `postgres-setup`, `psql` y pgAdmin. La primera corrida de `postgres-setup` pasa al rol nuevo la base, su esquema `public` y sus tablas, secuencias, tipos y funciones (los de extensiones no), sin borrar datos. La CI corre el mismo script y usa ese rol.
+
+- **Galletitas dulces simples y Bizcochos de grasa pasan a `complementary`** (T56, DA-52). La GAPA los pone entre los alimentos de consumo opcional (pp. 106 y 167). Antes tenían `carbohydrate` y completaban el hidrato de una opción.
+  - El ítem de grupo "Galletitas y cereales de desayuno" deja de garantizar el hidrato, en el motor (R-03, R-04) y en las categorías del grupo que recibe la IA. Las galletitas de agua, integrales, de salvado y sin TACC conservan `carbohydrate`.
+  - Ninguna receta usa esos dos alimentos. Los planes guardados conservan su copia de las categorías.
+  - Sin migración: **requiere volver a correr el seed**, también en staging.
 - **`measure-generation`: el tiempo de la receta deja de contar como infactible** (DA-50). Solo el equipamiento hace infactible una receta; las que superan los minutos por día del paciente se informan como dato, y la columna "Sin dato" pasa a "Sin método de cocción".
 - **La generación tampoco ofrece los grupos que contienen un alimento a moderar** (DA-43). Por ejemplo, "Carnes, pescados y huevos" no llega a un paciente hipertenso, porque incluye los fiambres, y el motor no advierte un ítem de grupo más amplio que la regla (DA-30).
   - El alimento moderado, sus recetas y los subgrupos aptos (Carnes, Aves, Pescados) se siguen enviando, y el motor advierte el alimento moderado.
@@ -52,9 +186,25 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 - **El objetivo del paciente viaja a nutria-ia** en el campo `goal` del contexto, con el filtro de datos identificatorios y el tope de los demás textos libres. Requiere la versión de nutria-ia que declara el campo: se despliega primero nutria-ia.
 - El filtro por grupo de alimentos comparte la resolución de descendientes entre los servicios de nutricionista y administrador. Conserva el resultado vacío para grupos inexistentes y no carga grupos sin filtro. Pruebas de caracterización de filtros y propagación HTTP de errores, sin cambios en contratos ni reglas clínicas.
 
+### Fixed
+
+- **Redacción de los avisos de composición** (T84). Decían "proteína y hidrato" y ahora dicen "proteína e hidrato". Un borrador se corrige al abrirlo; un plan aprobado conserva el texto con el que se aprobó.
+- **Pruebas inestables** (T85).
+  - La prueba del límite de generaciones (`src/app.test.js`) fija su propio límite. Antes generaba tantos planes como dijera `PLAN_GENERATION_RATE_LIMIT_MAX`, y con el valor alto que se usa para medir superaba los 5 s y fallaba siempre.
+  - La prueba del seed (`scripts/seed.int.test.js`) tiene un tope propio de 90 s, y de 30 s por cada corrida del seed. Con los 15 s de la suite fallaba a veces por tiempo.
+
 ### Removed
 
 - `docker-compose.staging.yml` deja de pasarle `VITE_ENV_LABEL` al build del frontend, que ya no muestra el aviso de entorno de prueba.
+
+### Security
+
+- `glob` 14.0.8 y `minimatch` 11.0.11 por `overrides` (los trae `swagger-jsdoc`, que fija una versión vulnerable), por GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249 y GHSA-c859-jr93-m5j4 (T64). Con esa versión de `glob`, `cross-spawn` deja de instalarse.
+- Dependencias actualizadas para que `npm audit --audit-level=high` de la CI vuelva a pasar, después de advisories nuevos:
+  - `cross-spawn` 7.1.2 (crítico, GHSA-ghv9-86vm-4v8m), dependencia transitiva de `swagger-jsdoc`. Dentro de su rango: solo cambia el lockfile.
+  - `effect` 3.22.6 (alto, GHSA-7589-6fvf-x4pw), con un `overrides`. `@prisma/config` 6.19.3 fija la 3.21.0, y la salida que propone npm es bajar a Prisma 6.12. Es un cambio menor dentro de la 3.x. Sacar el override cuando se suba de Prisma, igual que el de `deepmerge-ts`.
+  - `vite` 8.4.4 (crítico, GHSA-p4f5-76q4-ffq7), dependencia de `vitest`, solo de desarrollo, y `semver` 7.8.6 (moderado, GHSA-rfgr-cjwv-66j6), de `jsonwebtoken` (T85). Dentro de sus rangos: solo cambia el lockfile.
+  - Siguen 3 advisories moderados de `glob` y `minimatch` (vía `swagger-jsdoc`). No frenan la CI, y la única salida de npm es bajar `swagger-jsdoc` a 6.2.8.
 
 ## [0.0.3] - 2026-11-01
 

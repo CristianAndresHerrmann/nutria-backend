@@ -145,6 +145,8 @@ describe('buildGenerationContext — contexto anonimizado (RNF-07)', () => {
         'meal_types',
         'expected_composition',
         'goal',
+        'goal_categories',
+        'population',
         'conditions',
         'cooking',
         'outside_home',
@@ -236,7 +238,18 @@ describe('buildGenerationContext — contexto anonimizado (RNF-07)', () => {
     });
   });
 
-  it('identifica el catálogo con códigos cortos por orden de nombre', () => {
+  it('ofrece las recetas en el orden de lo que necesita el paciente: una preferencia sube la receta (T51)', () => {
+    const prefersChicken = { id: 'cond-pref', type: 'preference', pathology: null, foodId: 'food-uuid-pollo', foodGroupId: null };
+    const codes = (conditions) =>
+      buildGenerationContext({ patient: PATIENT, conditions, catalog: CATALOG, mealTypes: MEAL_TYPES }).context.candidate_recipes.map(
+        ({ code, name }) => `${code} ${name}`,
+      );
+
+    expect(codes([])).toEqual(['R1 Ensalada', 'R2 Tarta de verduras']);
+    expect(codes([prefersChicken])).toEqual(['R1 Tarta de verduras', 'R2 Ensalada']);
+  });
+
+  it('identifica el catálogo con códigos cortos: grupos y alimentos por nombre', () => {
     const { context } = build();
 
     expect(context.catalog.food_groups).toEqual([
@@ -272,10 +285,30 @@ describe('buildGenerationContext — contexto anonimizado (RNF-07)', () => {
     expect(breakfast.context.expected_composition).toEqual({ breakfast: ['protein', 'carbohydrate'] });
   });
 
-  it('envía la categoría del objetivo si está, y no si falta (T61)', () => {
-    const withCategory = buildGenerationContext({ patient: { ...PATIENT, goalCategory: 'lose_weight' }, conditions: [], catalog: CATALOG, mealTypes: MEAL_TYPES });
-    expect(withCategory.context.goal_category).toBe('lose_weight');
+  it('envía las categorías del objetivo, vacía si no hay dato (T61, T79)', () => {
+    const patient = { ...PATIENT, goalCategories: ['gain_weight', 'improve_habits'] };
+    const withCategories = buildGenerationContext({ patient, conditions: [], catalog: CATALOG, mealTypes: MEAL_TYPES });
+    expect(withCategories.context.goal_categories).toEqual(['gain_weight', 'improve_habits']);
+    expect(build().context.goal_categories).toEqual([]);
     expect(build().context).not.toHaveProperty('goal_category');
+  });
+
+  it('envía la población a la fecha de la generación, sin ninguna fecha (T79, RNF-07)', () => {
+    const now = new Date('2026-12-10T15:00:00.000Z');
+    const patient = {
+      ...PATIENT,
+      birthDate: new Date('1958-05-02T00:00:00.000Z'),
+      physiologicalState: 'lactation',
+      physiologicalStateSince: new Date('2026-10-12T00:00:00.000Z'),
+      physiologicalStateUntil: null,
+    };
+
+    const { context } = buildGenerationContext({ patient, conditions: [], catalog: CATALOG, mealTypes: MEAL_TYPES, now });
+
+    expect(context.population).toEqual(['older_adult', 'lactation']);
+    const serialized = JSON.stringify(context);
+    for (const date of ['1958', '2026-10-12', '2026-12-10']) expect(serialized).not.toContain(date);
+    expect(buildGenerationContext({ patient: PATIENT, conditions: [], catalog: CATALOG, mealTypes: MEAL_TYPES, now }).context.population).toEqual([]);
   });
 
   it('envía el equipamiento y los minutos por día estructurados, sin los que no tienen dato (T62)', () => {

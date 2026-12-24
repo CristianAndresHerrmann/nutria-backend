@@ -35,7 +35,7 @@ const openapiSpec = swaggerJsdoc({
     // fuera de la UI.
     servers: [
       { url: '/', description: 'El mismo origen que sirve esta documentación' },
-      { url: 'http://api.local.nutria.com', description: 'Stack local (Traefik)' },
+      { url: 'https://api.local.nutria.com', description: 'Stack local (Traefik)' },
       { url: 'http://localhost:3000', description: 'Backend sin proxy' },
     ],
     tags: [

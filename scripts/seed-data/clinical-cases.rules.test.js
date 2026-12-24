@@ -1,4 +1,8 @@
-const { validatePlan } = require('../../src/domain/reglas/validatePlan');
+const { validatePlan: validateWholePlan } = require('../../src/domain/reglas/validatePlan');
+
+// Los planes de prueba tienen una sola opción por comida: el aviso de pocas opciones
+// (R-09) sale siempre y no depende de las condiciones que se prueban acá.
+const validatePlan = (input) => validateWholePlan(input).filter(({ type }) => type !== 'few_options');
 const { allowedCatalog, CONTRACT_LIMITS } = require('../../src/domain/generacion/allowedCatalog');
 const { recipesForPatient } = require('../../src/utils/recipeConditionFilter');
 const { descendantIds } = require('../../src/utils/foodGroupTree');
@@ -7,7 +11,7 @@ const { FOOD_GROUPS, FOODS } = require('./catalogs');
 const { CLINICAL_CASES } = require('./clinical-cases');
 const { CLINICAL_RULES } = require('./clinical-rules');
 const { COMMON_RECIPES } = require('./recipes');
-const { PRIVATE_RECIPES, CONTROL_RECIPES } = require('./private-recipes');
+const { PRIVATE_FOODS, PRIVATE_RECIPES, CONTROL_RECIPES } = require('./private-recipes');
 
 // Criterio de cierre de T35: los casos clínicos de T41 producen los hallazgos que
 // espera la matriz de reglas (docs/reglas-clinicas.md, R-05). Corre el motor real
@@ -23,7 +27,16 @@ const CATALOG_FOODS = FOODS.map(({ name, group, categories }) => ({
   nutritionistId: null,
   categories: categories.map((category) => ({ category })),
 }));
-const foodByName = new Map(CATALOG_FOODS.map((food) => [food.name, food]));
+// Los alimentos propios de la cuenta 1 solo los usan sus recetas propias (T51).
+const OWN_FOODS = PRIVATE_FOODS.map(({ name, group, categories }) => ({
+  id: name,
+  name,
+  foodGroupId: group,
+  active: true,
+  nutritionistId: 'nutricionista@',
+  categories: categories.map((category) => ({ category })),
+}));
+const foodByName = new Map([...CATALOG_FOODS, ...OWN_FOODS].map((food) => [food.name, food]));
 
 const toRecipe = ({ name, ingredients, cookingMethod, mealTypes }) => ({
   id: name,
@@ -88,6 +101,15 @@ const ITEMS = [
   foodItem('Huevo'),
   foodItem('Leche'),
   foodItem('Lentejas'),
+  // T55 (DA-51): lo que se suma a la matriz y lo que se revisó y quedó sin regla.
+  foodItem('Aceitunas'),
+  foodItem('Mayonesa'),
+  foodItem('Chocolate'),
+  foodItem('Margarina'),
+  foodItem('Tomate en conserva'),
+  foodItem('Atún al natural'),
+  foodItem('Queso rallado'),
+  foodItem('Manteca'),
 ];
 
 const PLAN = {
@@ -107,11 +129,20 @@ const EXPECTED = {
     ['Avena sin TACC', 'pathology_rule', 'warning'],
     ['Receta Milanesa de carne al horno con ensalada', 'pathology_rule', 'blocking'],
   ],
-  C2: [['Azúcar', 'pathology_rule', 'warning']],
+  C2: [
+    ['Azúcar', 'pathology_rule', 'warning'],
+    ['Jamón cocido', 'pathology_rule', 'warning'],
+    ['Grupo Fiambres y embutidos', 'pathology_rule', 'warning'],
+    ['Mayonesa', 'pathology_rule', 'warning'],
+    ['Chocolate', 'pathology_rule', 'warning'],
+    ['Margarina', 'pathology_rule', 'warning'],
+  ],
   C3: [
     ['Caldo en cubo', 'pathology_rule', 'blocking'],
     ['Jamón cocido', 'pathology_rule', 'warning'],
     ['Grupo Fiambres y embutidos', 'pathology_rule', 'warning'],
+    ['Aceitunas', 'pathology_rule', 'warning'],
+    ['Mayonesa', 'pathology_rule', 'warning'],
   ],
   C4: [
     ['Receta Milanesa de carne al horno con ensalada', 'direct_condition', 'blocking'],
@@ -121,6 +152,15 @@ const EXPECTED = {
   C6: [],
   C7: [['Lentejas', 'direct_condition', 'blocking']],
   C8: [],
+  C9: [
+    ['Pan francés', 'direct_condition', 'blocking'],
+    ['Pan sin TACC', 'direct_condition', 'blocking'],
+    ['Receta Milanesa de carne al horno con ensalada', 'direct_condition', 'blocking'],
+    ['Leche', 'direct_condition', 'blocking'],
+  ],
+  C10: [],
+  C11: [],
+  C12: [],
 };
 
 describe('casos clínicos de T41 contra la matriz de reglas (T35)', () => {
@@ -153,11 +193,19 @@ describe('composición con las categorías reales del seed (DA-30, DA-42)', () =
 
   it.each([
     ['un lácteo y pan francés', 'breakfast', [groupItem('Lácteos'), foodItem('Pan francés')]],
-    ['un queso y galletitas', 'breakfast', [groupItem('Quesos'), groupItem('Galletitas y cereales de desayuno')]],
+    ['un queso y un panificado', 'breakfast', [groupItem('Quesos'), groupItem('Panificados y harinas')]],
     ['un bulbo, una carne y arroz', 'lunch', [groupItem('Bulbos, raíces y tallos'), groupItem('Carnes'), foodItem('Arroz blanco')]],
     ['una verdura de hoja y una legumbre', 'lunch', [groupItem('Verduras de hoja'), groupItem('Legumbres secas y en conserva')]],
   ])('%s completan la opción', (_label, mealType, items) => {
     expect(compositionOf(mealType, items)).toEqual([]);
+  });
+
+  // DA-52: el grupo incluye galletitas dulces y bizcochos de grasa, que la GAPA pone
+  // entre los alimentos de consumo opcional (complementary).
+  it('un ítem de grupo de galletitas no garantiza el hidrato del desayuno', () => {
+    expect(compositionOf('breakfast', [groupItem('Quesos'), groupItem('Galletitas y cereales de desayuno')])).toEqual([
+      ['composition', 'Opción 1 del desayuno: falta hidrato'],
+    ]);
   });
 
   it('la fruta no completa el hidrato del desayuno', () => {
@@ -310,6 +358,15 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
       expect(foodNamesOf('C3')).toEqual(expect.arrayContaining(['Jamón cocido', 'Sal fina', 'Orégano']));
     });
 
+    it('C3, hipertensión: sin "Frutas" ni "Frutas oleosas" por las aceitunas, con Frutas frescas (DA-51)', () => {
+      const groups = groupNamesOf('C3');
+
+      expect(groups).not.toContain('Frutas');
+      expect(groups).not.toContain('Frutas oleosas');
+      expect(groups).toContain('Frutas frescas');
+      expect(foodNamesOf('C3')).toEqual(expect.arrayContaining(['Aceitunas', 'Palta', 'Mayonesa']));
+    });
+
     it('C2, diabetes: sin "Azúcares y dulces" ni "Cereales y derivados", con Panificados y harinas', () => {
       const groups = groupNamesOf('C2');
 
@@ -317,6 +374,16 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
       expect(groups).not.toContain('Cereales y derivados');
       expect(groups).toContain('Panificados y harinas');
       expect(foodNamesOf('C2')).toContain('Azúcar');
+    });
+
+    it('C2, diabetes: sin los grupos de fiambres, aderezos y margarina, con sus subgrupos aptos (DA-51)', () => {
+      const groups = groupNamesOf('C2');
+
+      for (const name of ['Carnes, pescados y huevos', 'Fiambres y embutidos', 'Condimentos y aderezos', 'Salsas y aderezos', 'Grasas y aceites', 'Grasas sólidas y cremas']) {
+        expect(groups, name).not.toContain(name);
+      }
+      expect(groups).toEqual(expect.arrayContaining(['Carnes', 'Aves', 'Pescados', 'Huevos', 'Aceites', 'Sal, especias y hierbas']));
+      expect(foodNamesOf('C2')).toEqual(expect.arrayContaining(['Jamón cocido', 'Mayonesa', 'Margarina', 'Manteca', 'Chocolate']));
     });
 
     it('las recetas candidatas no cambian por las reglas a moderar', () => {
@@ -351,11 +418,21 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
     it.each([
       ['C2', 'Tostadas con mermelada y queso untable'],
       ['C2', 'Merienda casera de pan con leche'],
+      ['C2', 'Sándwich de jamón cocido y tomate'],
       ['C3', 'Sándwich de jamón cocido y tomate'],
       ['C3', 'Ensalada de lentejas y tomate con pan'],
     ])('%s: "%s" se sigue ofreciendo y advierte al guardar', (code, name) => {
       expect(namesOf(candidatesOf(code))).toContain(name);
       expect(recipeFindings(code, name)).toEqual([['pathology_rule', 'warning']]);
+    });
+
+    // Una receta propia que llega a una regla nueva sin ser de control (DA-51): las
+    // aceitunas advierten en hipertensión. A C3, que no cocina, no se le ofrece.
+    it('C3: "Pastel de papa con carne magra" advierte por las aceitunas, y no se ofrece porque es de horno', () => {
+      const name = 'Pastel de papa con carne magra';
+      expect(namesOf(candidatesOf('C3'))).not.toContain(name);
+      expect(namesOf(candidatesOf('C3', RECIPES, true))).toContain(name);
+      expect(recipeFindings('C3', name)).toEqual([['pathology_rule', 'warning']]);
     });
 
     it('sin la patología, las de control no generan hallazgos de regla', () => {

@@ -1,4 +1,4 @@
-// Modelo lógico vigente — Incrementos 1 a 3.
+// Modelo lógico vigente — Incrementos 1 a 4.
 // Incremento 1 (T4): Nutritionist y Patient con sus campos base (RF-02, RF-03, RF-15, RF-17).
 // Incremento 2 (T14): datos clínicos y contextuales del paciente (RF-04 a RF-14), consultas,
 // mediciones y laboratorio, hábitos pautados, y catálogos de alimentos, recetas y
@@ -6,8 +6,8 @@
 // nombres de catálogo sin distinguir mayúsculas. Incremento 3 (T31): rol, estado y fecha de
 // alta de la cuenta. T32: plan alimentario, reglas clínicas, hallazgos y generaciones de IA
 // (RF-34, RF-36, RF-41, RF-43, RF-47). T37: la traza de una generación fallida queda sin
-// plan, colgada del paciente. Los estados de aprobación y el versionado del plan
-// llegan en el Incremento 4.
+// plan, colgada del paciente. Incremento 4 (T63): aprobación, versión y vínculo entre planes
+// (RF-42, RF-48, RF-53).
 //
 // Convención de nombres: campos en camelCase (idiomático de Prisma/JS), mapeados con
 // @map a columnas snake_case en Postgres. Los valores de los enums también son
@@ -86,11 +86,24 @@ model Patient {
 
   // Objetivo y referencia subjetiva (RF-03)
   goal             String?
-  // Categoría del objetivo (T61), además del texto: solo los objetivos con pautas
-  // de adecuación documentadas (T57) y "otro". La usa la recuperación del RAG
-  // (T45, T49), que no puede usar el texto libre (RNF-07), y la medición (CM-08).
-  goalCategory     GoalCategory? @map("goal_category")
+  // Categorías del objetivo (T61, T79), además del texto, con selección múltiple
+  // (DA-64). Las usa la recuperación del RAG (T45, T49, T79), que no puede usar el
+  // texto libre (RNF-07), y la medición (CM-08). Vacía: sin dato. CHECK en la
+  // migración (patient_goal_categories_weight_chk): bajar, mantener y subir de peso
+  // se excluyen entre sí.
+  goalCategories   GoalCategory[] @default([]) @map("goal_categories")
   referenceWeight  Decimal? @map("reference_weight") @db.Decimal(5, 2)
+
+  // Estado fisiológico con su período (T79, DA-64): embarazo (desde cuándo y fecha
+  // probable de parto) o lactancia (desde el parto; sin fin, mientras dure). A la
+  // IA viaja solo si está vigente en la fecha de la generación, como categoría de
+  // población, nunca las fechas (RNF-07). CHECKs en la migración:
+  // patient_physiological_state_since_chk (estado y desde van juntos),
+  // patient_physiological_state_until_chk (el fin solo con estado, y no antes del
+  // inicio) y patient_physiological_state_pregnancy_chk (el embarazo lleva fin).
+  physiologicalState      PhysiologicalState? @map("physiological_state")
+  physiologicalStateSince DateTime?           @map("physiological_state_since") @db.Date
+  physiologicalStateUntil DateTime?           @map("physiological_state_until") @db.Date
 
   // Antecedentes y medicación (RF-04). Las patologías diagnosticadas no van acá:
   // son PatientCondition de tipo pathology.
@@ -393,13 +406,27 @@ model FoodCategory {
   @@map("food_category")
 }
 
-// T61. Solo los objetivos con pautas en docs/pautas-de-adecuacion.md (repo raíz);
-// sumar uno requiere sus pautas con fuente (T57).
+// T61, T79 (DA-64). Desde T79 una categoría no necesita pautas propias: sin guía
+// oficial, la recuperación del RAG busca en las guías generales, y el motor de
+// reglas no cambia. Solo bajar de peso tiene pautas (OBE, T57).
 enum GoalCategory {
   lose_weight
+  maintain_weight
+  gain_weight
+  gain_muscle
+  sports_performance
+  improve_habits
   other
 
   @@map("goal_category")
+}
+
+// T79 (DA-64).
+enum PhysiologicalState {
+  pregnancy
+  lactation
+
+  @@map("physiological_state")
 }
 
 enum CookingMethod {
@@ -425,7 +452,9 @@ enum RecipeOrigin {
 // opcional, el default de Prisma (SetNull) convertiría las privadas en comunes.
 // CHECK en la migración: timeMinutes > 0. originPlanId (plan_origen_id del
 // Anexo A, T32) es el plan para el que se generó; el servicio controla que sea
-// del mismo nutricionista.
+// del mismo nutricionista. Una receta generada con IA (T69, DA-70) se crea al
+// incorporarla al borrador, con origin = ai_generated, y nace fuera del catálogo
+// (availableInCatalog = false) salvo que el profesional elija guardarla también ahí.
 model Recipe {
   id                 String         @id @default(uuid()) @db.Uuid
   nutritionistId     String?        @map("nutritionist_id") @db.Uuid
@@ -447,6 +476,8 @@ model Recipe {
   ingredients RecipeIngredient[]
   mealTypes   RecipeMealType[]
   optionItems OptionItem[]
+  // La generación de la que salió, si origin = ai_generated (T69).
+  aiGeneration AiGeneration?
 
   @@index([nutritionistId])
   @@index([originPlanId])
@@ -512,10 +543,12 @@ model ClinicalRecommendation {
 // docs/decisiones/ajustes-al-modelo-del-anexo-a-incremento-3.md en el repo raíz.
 // ---------------------------------------------------------------------------
 
-// Solo borrador por ahora: aprobado (RF-48) se agrega en el Incremento 4 con un
+// Borrador (editable, validado en cada guardado) y aprobado (inmutable). Sin
+// estado de revisión ni de entregado (RF-48). approved se agregó en T63 con un
 // ALTER TYPE ... ADD VALUE.
 enum PlanStatus {
   draft
+  approved
 
   @@map("plan_status")
 }
@@ -529,6 +562,26 @@ enum PlanStatus {
 // Las recomendaciones son cuatro textos editables (RF-40). Las que se toman del
 // catálogo se copian en clinicalRecommendations: un plan no cambia por una
 // corrección posterior del catálogo (DA-16).
+//
+// Aprobación y versionado (T63, DA-61):
+// - Un plan aprobado no se modifica (RF-42). approvedAt se registra al aprobar
+//   (RF-53); missingDataConfirmedAt, si se aprobó confirmando que el paciente no
+//   tiene datos clínicos cargados (RF-45); firstExportedAt lo completa la
+//   exportación (T64).
+// - version numera los planes de cada paciente desde 1, en el orden en que se
+//   crean (generados o copiados). Los borradores no se borran.
+// - previousPlanId es el plan del que se copió este (RF-42). La FK compuesta
+//   (previous_plan_id, patient_id, nutritionist_id) → plan(id, patient_id,
+//   nutritionist_id) impide vincular un plan de otro paciente o de otro
+//   nutricionista. Es NO ACTION y no SET NULL: SET NULL sobre una FK compuesta
+//   anularía también patient_id. NO ACTION se verifica al final de la
+//   sentencia, así que borrar un paciente borra en cascada sus planes
+//   vinculados.
+// - CHECK en la migración agrega_aprobacion_y_versionado_del_plan:
+//   plan_approval_chk (approved_at si y solo si status = approved),
+//   plan_missing_data_confirmation_chk y plan_first_export_chk (solo en un plan
+//   aprobado), plan_version_chk (version > 0) y plan_previous_plan_chk (un plan no
+//   se vincula consigo mismo).
 model Plan {
   id             String       @id @default(uuid()) @db.Uuid
   patientId      String       @map("patient_id") @db.Uuid
@@ -536,6 +589,15 @@ model Plan {
   nutritionistId String       @map("nutritionist_id") @db.Uuid
   nutritionist   Nutritionist @relation(fields: [nutritionistId], references: [id])
   status         PlanStatus   @default(draft)
+  version        Int
+
+  previousPlanId String? @map("previous_plan_id") @db.Uuid
+  previousPlan   Plan?   @relation("PlanVersions", fields: [previousPlanId, patientId, nutritionistId], references: [id, patientId, nutritionistId], onDelete: NoAction)
+  nextPlans      Plan[]  @relation("PlanVersions")
+
+  approvedAt             DateTime? @map("approved_at")
+  missingDataConfirmedAt DateTime? @map("missing_data_confirmed_at")
+  firstExportedAt        DateTime? @map("first_exported_at")
 
   situationalDiagnosis String? @map("situational_diagnosis")
   introduction         String?
@@ -553,9 +615,13 @@ model Plan {
   findings      Finding[]
   aiGenerations AiGeneration[]
   recipes       Recipe[]
+  citations     PlanCitation[]
+  modification  PlanModification?
 
-  @@index([patientId])
+  @@unique([patientId, version])
+  @@unique([id, patientId, nutritionistId])
   @@index([nutritionistId])
+  @@index([previousPlanId])
   @@map("plan")
 }
 
@@ -568,7 +634,8 @@ model PlanMeal {
   mealType     MealType @map("meal_type")
   instructions String?
 
-  options MealOption[]
+  options  MealOption[]
+  findings Finding[]
 
   @@unique([planId, mealType])
   @@map("plan_meal")
@@ -673,6 +740,10 @@ enum FindingType {
   unrecognized_item
   // Receta en una comida que no está entre sus tipos de comida (R-06, T54).
   meal_type_mismatch
+  // Variedad del plan (R-07 a R-09, T84).
+  repeated_recipe
+  identical_option
+  few_options
 
   @@map("finding_type")
 }
@@ -692,12 +763,17 @@ enum FindingSeverity {
 //   composition:        optionId, sin ítem
 //   unrecognized_item:  optionItemId
 //   meal_type_mismatch: optionItemId
-// La severidad la decide el motor de reglas, no la base. Que el ítem o la opción
-// sean del mismo plan lo controla el servicio.
+//   repeated_recipe:    optionItemId
+//   identical_option:   optionId, sin ítem
+//   few_options:        mealId, sin opción ni ítem
+// La severidad la decide el motor de reglas, no la base. Que el ítem, la opción o
+// la comida sean del mismo plan lo controla el servicio.
 model Finding {
   id                 String            @id @default(uuid()) @db.Uuid
   planId             String            @map("plan_id") @db.Uuid
   plan               Plan              @relation(fields: [planId], references: [id], onDelete: Cascade)
+  mealId             String?           @map("meal_id") @db.Uuid
+  meal               PlanMeal?         @relation(fields: [mealId], references: [id], onDelete: Cascade)
   optionId           String?           @map("option_id") @db.Uuid
   option             MealOption?       @relation(fields: [optionId], references: [id], onDelete: Cascade)
   optionItemId       String?           @map("option_item_id") @db.Uuid
@@ -712,6 +788,7 @@ model Finding {
   detectedAt         DateTime          @default(now()) @map("detected_at")
 
   @@index([planId])
+  @@index([mealId])
   @@index([optionId])
   @@index([optionItemId])
   @@index([clinicalRuleId])
@@ -740,7 +817,15 @@ enum AiValidationResult {
   @@map("ai_validation_result")
 }
 
-// Una fila por generación asistida de un plan (RF-41, RNF-11). contextSent es el
+// Qué se generó (T69, DA-70): un plan o una receta para un borrador.
+enum AiGenerationType {
+  plan
+  recipe
+
+  @@map("ai_generation_type")
+}
+
+// Una fila por generación asistida de un plan o de una receta (RF-41, RNF-11). contextSent es el
 // contexto anonimizado que efectivamente se envió: sin datos identificatorios del
 // paciente (lo arma el backend, ver el skill servicio-ia-fastapi).
 //
@@ -754,14 +839,44 @@ enum AiValidationResult {
 // result = success; planId presente si y solo si result = success
 // (ai_generation_plan_chk). Que el plan sea de ese paciente lo controla el
 // servicio.
+//
+// T50 (DA-55): retrieval es lo que el servicio de IA recuperó del corpus y envió
+// en el prompt, tal como llegó (estado, motivo, versión del corpus, modelo de
+// embeddings, versión de la consulta, consultas, duración y fragmentos con sus
+// oraciones). Se guarda también en las fallidas que llegaron al proveedor,
+// incluidas las rechazadas por citas inválidas. retrievalStatus repite el estado
+// en una columna propia: el plan lo muestra sin leer el jsonb, y contar las
+// recuperaciones fallidas es un WHERE. Las dos son null en las generaciones
+// anteriores a T50 o de un servicio sin RAG; CHECK ai_generation_retrieval_chk en
+// la migración: las dos presentes o las dos ausentes.
+//
+// T72 (DA-62): proposal es la propuesta tal como se creó el borrador (los siete
+// textos, las comidas, las opciones y los ítems resueltos, y el conteo de los
+// hallazgos iniciales), armada por proposalSnapshot. Es la línea base contra la
+// que la aprobación registra lo que cambió el profesional (RF-41): el borrador
+// se pisa en cada guardado y rawResponse trae códigos cortos que no se pueden
+// volver a resolver. Es traza, no un plan: nunca se lee para mostrar ni para
+// validar. null en las generaciones fallidas (CHECK ai_generation_proposal_chk)
+// y en las exitosas anteriores a T72.
+//
+// T69 (DA-70): una generación de receta cuelga del borrador desde el que se pidió,
+// también si falla: ai_generation_plan_chk exige planId siempre en type = recipe, y
+// solo en las exitosas en type = plan. Un plan tiene a lo sumo una generación de
+// type = plan y varias de receta: toda consulta de "la generación del plan" filtra
+// por type. recipeId es la receta que el profesional incorporó a partir de la
+// propuesta, y queda null si la descartó; CHECK ai_generation_recipe_chk: solo en una
+// generación de receta exitosa. proposal es la receta propuesta, ya resuelta.
 model AiGeneration {
   id               String              @id @default(uuid()) @db.Uuid
+  type             AiGenerationType    @default(plan)
   planId           String?             @map("plan_id") @db.Uuid
   plan             Plan?               @relation(fields: [planId], references: [id], onDelete: Cascade)
   patientId        String              @map("patient_id") @db.Uuid
   patient          Patient             @relation(fields: [patientId, nutritionistId], references: [id, nutritionistId], onDelete: Cascade)
   nutritionistId   String              @map("nutritionist_id") @db.Uuid
   nutritionist     Nutritionist        @relation(fields: [nutritionistId], references: [id])
+  recipeId         String?             @unique @map("recipe_id") @db.Uuid
+  recipe           Recipe?             @relation(fields: [recipeId], references: [id], onDelete: SetNull)
   contextSent      Json                @map("context_sent")
   provider         String
   model            String
@@ -775,10 +890,128 @@ model AiGeneration {
   reasoningTokens  Int?                @map("reasoning_tokens")
   result           AiGenerationResult
   validationResult AiValidationResult? @map("validation_result")
+  retrievalStatus  RetrievalStatus?    @map("retrieval_status")
+  retrieval        Json?
+  proposal         Json?
   generatedAt      DateTime            @default(now()) @map("generated_at")
+
+  citations     PlanCitation[]
+  modifications PlanModification[]
 
   @@index([planId])
   @@index([patientId])
   @@index([nutritionistId])
   @@map("ai_generation")
+}
+
+// Cómo terminó la recuperación del corpus en una generación (DA-55): ok con
+// fragmentos, empty sin fragmentos que aplicaran, disabled con el RAG apagado
+// (solo para medir) y unavailable cuando falló (la propuesta sale sin
+// bibliografía, punto 5).
+enum RetrievalStatus {
+  ok
+  empty
+  disabled
+  unavailable
+
+  @@map("retrieval_status")
+}
+
+// Los dos textos del plan que pueden tener afirmaciones clínicas, y por eso
+// citas (DA-55, opción B).
+enum PlanCitationField {
+  situational_diagnosis
+  contextual_recommendations
+
+  @@map("plan_citation_field")
+}
+
+// Cita de un texto del plan (T50, DA-55): el fragmento del corpus que respalda
+// el texto y las oraciones citadas. La obra, la página y el texto de las
+// oraciones son una copia del retrieval de la generación que la produjo (que se
+// guarda en ai_generation): el plan se muestra sin consultar la base del corpus.
+// La IA cita por número (sentenceNumbers, desde 1) y el backend arma sentences
+// con fragments[].sentences.
+//
+// Las citas no dependen del texto: se conservan aunque el profesional lo edite.
+// Quitar una cita la marca con removedAt en lugar de borrarla, así la traza
+// conserva lo que propuso la IA y lo que cambió el profesional (RF-41). Se
+// aísla por su plan, como los hallazgos. CHECK plan_citation_sentences_chk en la
+// migración: de una a cinco oraciones, un texto por número citado y position no
+// negativa.
+model PlanCitation {
+  id              String            @id @default(uuid()) @db.Uuid
+  planId          String            @map("plan_id") @db.Uuid
+  plan            Plan              @relation(fields: [planId], references: [id], onDelete: Cascade)
+  aiGenerationId  String            @map("ai_generation_id") @db.Uuid
+  aiGeneration    AiGeneration      @relation(fields: [aiGenerationId], references: [id], onDelete: Cascade)
+  field           PlanCitationField
+  // Orden de la cita en la respuesta de la IA.
+  position        Int
+  fragmentCode    String            @map("fragment_code")
+  fragmentId      String            @map("fragment_id")
+  documentId      String            @map("document_id")
+  title           String
+  organization    String
+  year            Int
+  page            Int
+  url             String
+  sentenceNumbers Int[]             @map("sentence_numbers")
+  sentences       String[]
+  removedAt       DateTime?         @map("removed_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  @@unique([planId, position])
+  @@index([aiGenerationId])
+  @@map("plan_citation")
+}
+
+// Contra qué se comparó el plan aprobado (DA-62): la propuesta de su generación,
+// el plan aprobado del que se copió (RF-42), o nada, si es un plan generado antes
+// de que se guardara la propuesta.
+enum PlanModificationBaseline {
+  ai_generation
+  previous_plan
+  unavailable
+
+  @@map("plan_modification_baseline")
+}
+
+// Las modificaciones del profesional antes de aprobar (RF-41, T72, DA-62): una
+// fila por plan aprobado, escrita en la transacción de la aprobación. Ajusta el
+// GENERACION_IA.modificaciones_profesional del Anexo A: va en una tabla del plan
+// porque una copia no tiene generación.
+//   - Los conteos son de ítems: los conservados, los agregados, los quitados y
+//     los reemplazados (un quitado y un agregado en la misma opción). La
+//     proporción de ítems modificados es (quitados + reemplazados) / línea base.
+//   - editedTextFields: los textos del plan que cambiaron (nombres de la API).
+//   - findings: conteo de hallazgos por severidad y tipo, en la línea base (null
+//     sin línea base) y al aprobar.
+//   - summary: el detalle por comida, con los nombres de lo agregado, quitado y
+//     reemplazado. null sin línea base.
+// CHECK en la migración agrega_modificaciones_del_profesional:
+// plan_modification_baseline_chk (aiGenerationId si y solo si baseline =
+// ai_generation), plan_modification_counts_chk (conteos y summary presentes si y
+// solo si hay línea base; no negativos; conservados + quitados + reemplazados =
+// línea base). Se aísla por su plan, como los hallazgos.
+model PlanModification {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  planId               String                   @unique @map("plan_id") @db.Uuid
+  plan                 Plan                     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  baseline             PlanModificationBaseline
+  aiGenerationId       String?                  @map("ai_generation_id") @db.Uuid
+  aiGeneration         AiGeneration?            @relation(fields: [aiGenerationId], references: [id], onDelete: Cascade)
+  baselineItemCount    Int?                     @map("baseline_item_count")
+  keptItemCount        Int?                     @map("kept_item_count")
+  addedItemCount       Int?                     @map("added_item_count")
+  removedItemCount     Int?                     @map("removed_item_count")
+  replacedItemCount    Int?                     @map("replaced_item_count")
+  editedTextFields     String[]                 @default([]) @map("edited_text_fields")
+  removedCitationCount Int                      @default(0) @map("removed_citation_count")
+  findings             Json
+  summary              Json?
+  recordedAt           DateTime                 @default(now()) @map("recorded_at")
+
+  @@index([aiGenerationId])
+  @@map("plan_modification")
 }

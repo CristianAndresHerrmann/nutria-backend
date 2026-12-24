@@ -3,11 +3,15 @@
 // neutra a propósito: qué grupo restringe cada patología lo define el motor de
 // reglas, no el nombre del grupo (DA-21).
 //
-// Origen del catálogo de T28 (todo con código V, pendiente de validación):
-// propuesta del desarrollador a partir de los grupos de las Guías Alimentarias para
-// la Población Argentina (GAPA). No la revisó una nutricionista, y las categorías de
-// cada alimento quedan para la entrevista de validación. Criterios y pendientes en
-// docs/catalogo-de-alimentos.md (repo raíz). Categoría `complementary`: DA-32.
+// Origen del catálogo de T28: propuesta del desarrollador a partir de los grupos de
+// las Guías Alimentarias para la Población Argentina (GAPA). No la revisó una
+// nutricionista. Las categorías se contrastaron con la GAPA y su Manual (T56, DA-52):
+// lo que esas fuentes respaldan tiene origen S y el resto sigue V, con su pregunta
+// para la entrevista. La tabla de categorías con su fuente, los criterios y los
+// pendientes están en docs/catalogo-de-alimentos.md (repo raíz). Categoría
+// `complementary`: DA-32. Galletitas dulces simples y Bizcochos de grasa son
+// `complementary` porque la GAPA los pone entre los alimentos de consumo opcional
+// (DA-52).
 // Correcciones de DA-42: ninguna fruta aporta `carbohydrate` (no reemplaza al hidrato
 // del plato) y las legumbres secas sí. Ajo y queso rallado conservan `vegetable` y
 // `protein` aunque se usen como condimento: con `complementary`, los ítems de grupo
@@ -107,10 +111,10 @@ const FOODS = [
   { name: 'Galletitas de agua', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
   { name: 'Galletitas integrales', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate', 'fiber'] },
   { name: 'Galletitas de salvado', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate', 'fiber'] },
-  { name: 'Galletitas dulces simples', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
+  { name: 'Galletitas dulces simples', group: 'Galletitas y cereales de desayuno', categories: ['complementary'] },
   { name: 'Galletitas sin TACC', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
   { name: 'Tostadas de arroz', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
-  { name: 'Bizcochos de grasa', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
+  { name: 'Bizcochos de grasa', group: 'Galletitas y cereales de desayuno', categories: ['complementary'] },
   { name: 'Copos de maíz sin azúcar', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
   { name: 'Copos de maíz sin TACC', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
   { name: 'Granola', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate', 'fiber'] },
@@ -125,6 +129,8 @@ const FOODS = [
   { name: 'Yogur bebible', group: 'Leches y yogures', categories: ['protein'] },
   { name: 'Yogur griego', group: 'Leches y yogures', categories: ['protein'] },
   { name: 'Queso fresco', group: 'Quesos', categories: ['protein'] },
+  // T51: la versión descremada, para las recetas que preferían descremados (GAPA p. 27).
+  { name: 'Queso fresco descremado', group: 'Quesos', categories: ['protein'] },
   { name: 'Queso untable', group: 'Quesos', categories: ['protein'] },
   { name: 'Queso untable descremado', group: 'Quesos', categories: ['protein'] },
   { name: 'Ricota', group: 'Quesos', categories: ['protein'] },
@@ -337,6 +343,7 @@ const RECOMMENDATION_TEXT =
 // puntos 1 a 6 de "Para reducir el consumo de sal se aconseja" (el 7 es para niños y
 // adolescentes). Los envasados del catálogo se consideran sin el sello "exceso en
 // sodio" (premisa del proyecto, DA-43): este texto le pide al paciente elegirlos así.
+// Las aceitunas quedan fuera de la premisa y se moderan en hipertensión (DA-51).
 const HYPERTENSION_SODIUM_TEXT = [
   'Reducir el uso de sal y el consumo de alimentos con alto contenido de sodio. Observar la cantidad de sodio ' +
     'que aportan los alimentos envasados y preferir los que no estén rotulados como "exceso en sodio". ' +

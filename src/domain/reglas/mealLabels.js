@@ -25,9 +25,13 @@ const MEAL_NAMES = {
   dinner: 'cena',
 };
 
+// "e" delante del sonido i ("proteína e hidrato"), pero no de "hie" ("calcio y hierro").
+const STARTS_WITH_I_SOUND = /^h?[ií](?!e)/i;
+
 function joinLabels(labels) {
   if (labels.length <= 1) return labels.join('');
-  return `${labels.slice(0, -1).join(', ')} y ${labels[labels.length - 1]}`;
+  const last = labels[labels.length - 1];
+  return `${labels.slice(0, -1).join(', ')} ${STARTS_WITH_I_SOUND.test(last) ? 'e' : 'y'} ${last}`;
 }
 
 module.exports = { MEAL_LABELS, MEAL_WITH_ARTICLE, MEAL_NAMES, joinLabels };

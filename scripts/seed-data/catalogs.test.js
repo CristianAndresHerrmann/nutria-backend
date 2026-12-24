@@ -100,6 +100,26 @@ describe('datos del seed — catálogo de alimentos', () => {
     });
   });
 
+  describe('categorías contrastadas con la GAPA (DA-52)', () => {
+    const categoriesOf = (name) => FOODS.find((food) => food.name === name).categories;
+
+    // GAPA pp. 105-106 y 167; Manual de aplicación p. 18.
+    it('lo que la GAPA pone en el grupo de consumo opcional es complementary', () => {
+      const optional = [
+        'Galletitas dulces simples', 'Bizcochos de grasa', 'Manteca', 'Crema de leche', 'Margarina', 'Azúcar',
+        'Miel', 'Mermelada', 'Dulce de leche', 'Chocolate', 'Mayonesa',
+      ];
+      expect(optional.filter((name) => !categoriesOf(name).includes('complementary'))).toEqual([]);
+    });
+
+    // GAPA p. 229: "No se incluyen papa, batata, choclo y mandioca" en verduras y frutas.
+    it('papa, batata, mandioca y choclo aportan carbohydrate y no vegetable', () => {
+      const tubers = FOODS.filter(({ group }) => group === 'Tubérculos y choclo');
+      expect(tubers.map(({ name }) => name).sort()).toEqual(['Batata', 'Choclo', 'Mandioca', 'Papa']);
+      expect(tubers.filter(({ categories }) => !categories.includes('carbohydrate') || categories.includes('vegetable'))).toEqual([]);
+    });
+  });
+
   it('conserva los nombres que el seed referencia por nombre (condiciones y recetas)', () => {
     const foodNames = FOODS.map(({ name }) => name);
     const referenced = [

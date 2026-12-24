@@ -72,6 +72,41 @@ function proposalFor(context) {
   };
 }
 
+// Como responde nutria-ia desde T49: un fragmento recuperado y una cita suya.
+const RETRIEVAL = {
+  status: 'ok',
+  reason: null,
+  corpus_version: 'corpus-v2',
+  embedding_model: 'intfloat/multilingual-e5-small@ficticio',
+  query_version: 'consulta_v1',
+  queries: ['alimentos que conviene priorizar en el almuerzo de una persona con diabetes'],
+  duration_ms: 120,
+  fragments: [
+    {
+      code: 'F1',
+      fragment_id: 'frag-1',
+      document_id: '08',
+      title: 'Guía ficticia',
+      organization: 'Organismo ficticio',
+      year: 2020,
+      page: 12,
+      section: 'Consejos prácticos',
+      url: 'https://example.org/guia.pdf',
+      score: 0.9,
+      sentences: ['Primera oración.', 'Segunda oración.'],
+    },
+  ],
+};
+
+function withCitation(citation) {
+  return vi.fn(async (path, context) => {
+    const response = proposalFor(context);
+    response.proposal.citations = [citation];
+    response.generation = { ...GENERATION, retrieval: RETRIEVAL };
+    return response;
+  });
+}
+
 function controlledError(reason, generation = GENERATION) {
   const error = iaUnavailable(reason);
   error.generation = generation;
@@ -142,10 +177,11 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
     ]);
 
     // El almuerzo tiene proteína y verdura pero no hidrato: advertencia de
-    // composición. El texto libre bloquea.
+    // composición. El texto libre bloquea. Una sola opción advierte (R-09).
     expect(data.findings.map(({ type, severity }) => [type, severity])).toEqual([
       ['unrecognized_item', 'blocking'],
       ['composition', 'warning'],
+      ['few_options', 'warning'],
     ]);
     expect(data.findings[0].optionItemId).toBe(items[2].id);
 
@@ -162,6 +198,32 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
       rawResponse: '{"meals": []}',
       result: 'success',
       validationResult: 'blocking',
+      proposal: expect.any(Object),
+    });
+    expect(data.citations).toEqual([]);
+  });
+
+  it('guarda en la traza la foto de la propuesta tal como se creó el borrador (T72, DA-62)', async () => {
+    const { service, planRepository } = setup();
+
+    await service.generate('p-1', 'nutri-1', LUNCH_ONLY);
+
+    const [, data] = planRepository.createGenerated.mock.calls[0];
+    const { proposal } = data.generation;
+    expect(proposal.fields).toEqual({ ...data.fields });
+    expect(proposal.meals).toHaveLength(1);
+    expect(proposal.meals[0]).toMatchObject({ mealType: 'lunch', instructions: null });
+    expect(proposal.meals[0].options[0].items.map(({ type, foodName, originalText }) => [type, foodName ?? originalText])).toEqual([
+      ['food', 'Pollo'],
+      ['food', 'Zanahoria'],
+      ['unrecognized', 'Mate cocido'],
+    ]);
+    // Sin ids: se regeneran en cada guardado.
+    expect(proposal.meals[0].options[0]).not.toHaveProperty('id');
+    expect(proposal.findings).toEqual({
+      blocking: 1,
+      warning: 2,
+      byType: { composition: 1, few_options: 1, unrecognized_item: 1 },
     });
   });
 
@@ -360,6 +422,100 @@ describe('planGeneration.service.generate — de punta a punta con el proveedor 
       details: { reason: 'invalid_output' },
     });
     expect(planRepository.createGenerated).not.toHaveBeenCalled();
+  });
+
+  it('guarda la recuperación en la traza y las citas con el texto armado de las oraciones recuperadas (T50)', async () => {
+    const postJson = withCitation({ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [2, 1] });
+    const { service, planRepository } = setup({ postJson });
+
+    await service.generate('p-1', 'nutri-1', LUNCH_ONLY);
+
+    expect(planRepository.createGenerated).toHaveBeenCalledTimes(1);
+    const [, data] = planRepository.createGenerated.mock.calls[0];
+    expect(data.generation).toMatchObject({ retrievalStatus: 'ok', retrieval: RETRIEVAL });
+    expect(data.citations).toEqual([
+      {
+        field: 'situational_diagnosis',
+        position: 0,
+        fragmentCode: 'F1',
+        fragmentId: 'frag-1',
+        documentId: '08',
+        title: 'Guía ficticia',
+        organization: 'Organismo ficticio',
+        year: 2020,
+        page: 12,
+        url: 'https://example.org/guia.pdf',
+        sentenceNumbers: [2, 1],
+        sentences: ['Segunda oración.', 'Primera oración.'],
+      },
+    ]);
+  });
+
+  it('con la recuperación caída guarda el estado y el motivo, sin citas (DA-55, punto 5)', async () => {
+    const unavailable = { ...RETRIEVAL, status: 'unavailable', reason: 'timeout', corpus_version: null, fragments: [] };
+    const postJson = vi.fn(async (path, context) => ({
+      ...proposalFor(context),
+      generation: { ...GENERATION, retrieval: unavailable },
+    }));
+    const { service, planRepository } = setup({ postJson });
+
+    await service.generate('p-1', 'nutri-1', LUNCH_ONLY);
+
+    const [, data] = planRepository.createGenerated.mock.calls[0];
+    expect(data.generation).toMatchObject({ retrievalStatus: 'unavailable', retrieval: unavailable });
+    expect(data.generation.retrieval.reason).toBe('timeout');
+    expect(data.citations).toEqual([]);
+  });
+
+  it('una falla del proveedor con recuperación la registra en la traza sin plan (DA-31)', async () => {
+    const postJson = vi.fn(async () => {
+      throw controlledError('provider_error', { ...GENERATION, retrieval: RETRIEVAL });
+    });
+    const { service, planRepository } = setup({ postJson });
+
+    await expect(service.generate('p-1', 'nutri-1', LUNCH_ONLY)).rejects.toMatchObject({ status: 503 });
+    expect(planRepository.recordFailedGeneration).toHaveBeenCalledWith(
+      'p-1',
+      'nutri-1',
+      expect.objectContaining({ result: 'provider_error', retrievalStatus: 'ok', retrieval: RETRIEVAL }),
+    );
+    // Sin propuesta no hay foto (ai_generation_proposal_chk).
+    expect(planRepository.recordFailedGeneration.mock.calls[0][2]).not.toHaveProperty('proposal');
+  });
+
+  it.each([
+    ['un código no enviado', { field: 'situational_diagnosis', fragment_code: 'F2', sentences: [1] }],
+    ['una oración inexistente', { field: 'situational_diagnosis', fragment_code: 'F1', sentences: [3] }],
+    ['un texto que no puede citar', { field: 'objectives', fragment_code: 'F1', sentences: [1] }],
+    ['oraciones repetidas', { field: 'situational_diagnosis', fragment_code: 'F1', sentences: [1, 1] }],
+    ['un código mal formado', { field: 'situational_diagnosis', fragment_code: 'X1', sentences: [1] }],
+  ])('una cita con %s es una salida inválida', async (_case, citation) => {
+    const { service, planRepository } = setup({ postJson: withCitation(citation) });
+
+    await expect(service.generate('p-1', 'nutri-1', LUNCH_ONLY)).rejects.toMatchObject({
+      status: 503,
+      details: { reason: 'invalid_output' },
+    });
+    expect(planRepository.createGenerated).not.toHaveBeenCalled();
+    // La propuesta rechazada conserva lo que se recuperó (T50).
+    expect(planRepository.recordFailedGeneration).toHaveBeenCalledWith(
+      'p-1',
+      'nutri-1',
+      expect.objectContaining({ result: 'invalid_response', retrievalStatus: 'ok', retrieval: RETRIEVAL }),
+    );
+  });
+
+  it('una cita sin la recuperación del RAG es una salida inválida', async () => {
+    const postJson = vi.fn(async (path, context) => {
+      const response = proposalFor(context);
+      response.proposal.citations = [{ field: 'situational_diagnosis', fragment_code: 'F1', sentences: [1] }];
+      return response;
+    });
+    const { service } = setup({ postJson });
+
+    await expect(service.generate('p-1', 'nutri-1', LUNCH_ONLY)).rejects.toMatchObject({
+      details: { reason: 'invalid_output' },
+    });
   });
 
   it('si no se puede escribir la traza de la falla, el cliente recibe igual el 503 de la IA', async () => {

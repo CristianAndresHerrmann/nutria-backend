@@ -391,7 +391,7 @@ const schemas = {
       origin: {
         type: 'string',
         enum: ['professional', 'ai_generated'],
-        description: 'Siempre `professional` por ahora: `ai_generated` llega con RF-39 (Incremento 3).',
+        description: '`ai_generated` si se incorporó desde una propuesta de la IA para un plan (RF-39).',
       },
       availableInCatalog: { type: 'boolean', description: 'Disponible en el catálogo (baja lógica).' },
       own: {
@@ -421,6 +421,57 @@ const schemas = {
       },
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  // Receta propuesta por la IA para un borrador (T69; RF-39). Todavía no existe.
+  RecipeProposal: {
+    type: 'object',
+    description:
+      'Propuesta de receta, sin guardar. No está validada clínicamente: el profesional la revisa, la ' +
+      'edita y la incorpora, o la descarta.',
+    properties: {
+      generationId: { type: 'string', format: 'uuid', description: 'Identifica la propuesta al incorporarla.' },
+      recipe: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', example: 'Merluza al horno con zapallito' },
+          preparation: { type: 'string', example: '1. Cortar el zapallito.\n2. Hornear todo 30 minutos.' },
+          cookingMethod: { type: 'string', enum: ['oven', 'stovetop', 'microwave', 'no_cooking'] },
+          timeMinutes: { type: 'integer', example: 40 },
+          mealTypes: recipeInputProperties.mealTypes,
+          ingredients: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                quantityDescription: { type: 'string', example: '1 filet' },
+                food: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', format: 'uuid' },
+                    name: { type: 'string', example: 'Merluza' },
+                    active: { type: 'boolean', example: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      findings: { type: 'array', items: { $ref: '#/components/schemas/RecipeFinding' } },
+    },
+  },
+
+  RecipeFinding: {
+    type: 'object',
+    description:
+      'Hallazgo del motor de reglas sobre una receta sin guardar: un ingrediente comprendido en una ' +
+      'condición del paciente o en una regla de sus patologías, o una comida para la que no se indica (R-06).',
+    properties: {
+      type: { type: 'string', enum: ['direct_condition', 'pathology_rule', 'meal_type_mismatch'] },
+      severity: { type: 'string', enum: ['blocking', 'warning'] },
+      message: { type: 'string', example: 'Receta Tarta, ingrediente Leche: alergia del paciente (Leche)' },
     },
   },
 
@@ -520,13 +571,47 @@ const schemas = {
 
   PlanSummary: {
     type: 'object',
-    description: 'Plan en el historial del paciente.',
+    description: 'Plan en el historial del paciente, de la versión más nueva a la más antigua.',
     properties: {
       id: { type: 'string', format: 'uuid' },
       patientId: { type: 'string', format: 'uuid' },
-      status: { type: 'string', enum: ['draft'], description: 'Solo borrador en el Incremento 3.' },
+      status: { $ref: '#/components/schemas/PlanStatus' },
+      version: { $ref: '#/components/schemas/PlanVersion' },
+      approvedAt: { type: 'string', format: 'date-time', nullable: true },
+      previousPlan: { $ref: '#/components/schemas/PreviousPlan' },
+      current: {
+        type: 'boolean',
+        description: 'Plan vigente: el último aprobado del paciente. A lo sumo uno lo es.',
+      },
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
+    },
+  },
+
+  PlanStatus: {
+    type: 'string',
+    enum: ['draft', 'approved'],
+    description:
+      '`draft`: borrador, editable y validado en cada guardado. `approved`: aprobado, inmutable (RF-42, ' +
+      'RF-48). No hay estado de revisión ni de entregado.',
+  },
+
+  PlanVersion: {
+    type: 'integer',
+    minimum: 1,
+    example: 3,
+    description:
+      'Número del plan entre los del paciente, desde 1, en el orden en que se crearon (generados o ' +
+      'copiados). Los planes no se borran, así que la numeración no tiene huecos.',
+  },
+
+  PreviousPlan: {
+    type: 'object',
+    nullable: true,
+    description: 'El plan aprobado del que se copió este (RF-42), o `null` si salió de una generación.',
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      version: { $ref: '#/components/schemas/PlanVersion' },
     },
   },
 
@@ -535,14 +620,29 @@ const schemas = {
     description:
       'Hallazgo del motor de reglas (RF-43, RF-44). Se recalculan en cada guardado y al abrir el ' +
       'borrador (RF-46): no se marcan como resueltos, dejan de existir cuando se corrige lo que los produjo. ' +
-      'Los de ítem traen `optionItemId`; el de composición, `optionId`. `meal_type_mismatch` advierte una ' +
-      'receta en una comida que no está entre sus tipos de comida (R-06).',
+      'Los de ítem traen `optionItemId`; `composition` e `identical_option`, `optionId`; `few_options`, `mealId`. ' +
+      '`meal_type_mismatch` advierte una receta en una comida que no está entre sus tipos de comida (R-06); ' +
+      '`repeated_recipe`, una receta que ya está en otra opción (R-07); `identical_option`, una opción con los ' +
+      'mismos ítems que otra (R-08); `few_options`, una comida con menos de 3 opciones (R-09).',
     properties: {
       id: { type: 'string', format: 'uuid' },
       planId: { type: 'string', format: 'uuid' },
+      mealId: { type: 'string', format: 'uuid', nullable: true },
       optionId: { type: 'string', format: 'uuid', nullable: true },
       optionItemId: { type: 'string', format: 'uuid', nullable: true },
-      type: { type: 'string', enum: ['direct_condition', 'pathology_rule', 'composition', 'unrecognized_item', 'meal_type_mismatch'] },
+      type: {
+        type: 'string',
+        enum: [
+          'direct_condition',
+          'pathology_rule',
+          'composition',
+          'unrecognized_item',
+          'meal_type_mismatch',
+          'repeated_recipe',
+          'identical_option',
+          'few_options',
+        ],
+      },
       severity: { type: 'string', enum: ['blocking', 'warning'] },
       clinicalRuleId: { type: 'string', format: 'uuid', nullable: true },
       patientConditionId: { type: 'string', format: 'uuid', nullable: true },
@@ -559,7 +659,30 @@ const schemas = {
     properties: {
       id: { type: 'string', format: 'uuid' },
       patientId: { type: 'string', format: 'uuid' },
-      status: { type: 'string', enum: ['draft'] },
+      status: { $ref: '#/components/schemas/PlanStatus' },
+      version: { $ref: '#/components/schemas/PlanVersion' },
+      previousPlanId: { type: 'string', format: 'uuid', nullable: true },
+      previousPlan: { $ref: '#/components/schemas/PreviousPlan' },
+      approvedAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+        description: 'Fecha de aprobación (RF-53). Presente si y solo si el plan está aprobado.',
+      },
+      missingDataConfirmedAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+        description:
+          'Si se aprobó confirmando que el paciente no tiene patologías, alergias, intolerancias ni ' +
+          'medicación registradas (RF-45), la fecha de esa confirmación.',
+      },
+      firstExportedAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+        description: 'Fecha de la primera exportación del plan aprobado (RF-53).',
+      },
       ...planTextProperties,
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
@@ -617,6 +740,7 @@ const schemas = {
                             id: { type: 'string', format: 'uuid' },
                             name: { type: 'string', example: 'Tarta de verduras' },
                             availableInCatalog: { type: 'boolean' },
+                            updatedAt: { type: 'string', format: 'date-time' },
                           },
                         },
                         originalText: { type: 'string', nullable: true },
@@ -633,15 +757,38 @@ const schemas = {
         type: 'array',
         description:
           'En el orden del plan: por comida, opción e ítem; dentro de un ítem, el no reconocido primero; ' +
-          'la composición al final de su opción.',
+          'la composición al final de su opción. En un plan aprobado, los del momento de la aprobación.',
         items: { $ref: '#/components/schemas/Finding' },
+      },
+      citations: {
+        type: 'array',
+        description:
+          'Citas vigentes de los textos del plan (T50, DA-55), en el orden de la respuesta de la IA. El texto ' +
+          'citado se arma con las oraciones que recuperó el servicio de IA. Se conservan aunque se edite el ' +
+          'texto; una cita quitada (al no mandarla en `citationIds` del PUT) queda en la trazabilidad y no viaja.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            field: {
+              type: 'string',
+              enum: ['situationalDiagnosis', 'contextualRecommendations'],
+              description: 'El texto del plan al que corresponde la cita.',
+            },
+            title: { type: 'string', example: 'Guías alimentarias ficticias' },
+            organization: { type: 'string', example: 'Organismo ficticio' },
+            year: { type: 'integer', example: 2020 },
+            page: { type: 'integer', example: 12, description: 'Página del PDF de la obra.' },
+            sentences: { type: 'array', items: { type: 'string' }, description: 'Las oraciones citadas.' },
+          },
+        },
       },
       generation: {
         type: 'object',
         nullable: true,
         description:
-          'Resumen de la generación que originó el plan (RF-41), o `null`. El contexto enviado y la ' +
-          'respuesta cruda quedan en la trazabilidad y no viajan.',
+          'Resumen de la generación que originó el plan (RF-41), o `null`. El contexto enviado, la ' +
+          'respuesta cruda y la recuperación del corpus quedan en la trazabilidad y no viajan.',
         properties: {
           provider: { type: 'string', example: 'fake' },
           model: { type: 'string', example: 'fake-deterministic' },
@@ -651,7 +798,171 @@ const schemas = {
             enum: ['no_findings', 'warnings', 'blocking'],
             description: 'Resultado de validar la propuesta tal como llegó, antes de cualquier edición.',
           },
+          retrievalStatus: {
+            type: 'string',
+            nullable: true,
+            enum: ['ok', 'empty', 'disabled', 'unavailable'],
+            description:
+              'Cómo terminó la recuperación del corpus (DA-55): `unavailable` si falló y la propuesta se ' +
+              'generó sin bibliografía, `empty` si no hubo fragmentos que aplicaran. `null` en un plan ' +
+              'generado antes de T50.',
+          },
           generatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  },
+
+  PlanModificationItem: {
+    type: 'object',
+    description: 'Un ítem en el detalle de las modificaciones, con el nombre que tenía en el plan.',
+    properties: {
+      type: { type: 'string', enum: ['food', 'food_group', 'recipe', 'unrecognized'] },
+      name: { type: 'string', nullable: true, example: 'Manzana' },
+    },
+  },
+
+  PlanFindingCounts: {
+    type: 'object',
+    description: 'Conteo de hallazgos por severidad y por tipo.',
+    properties: {
+      blocking: { type: 'integer', example: 0 },
+      warning: { type: 'integer', example: 1 },
+      byType: {
+        type: 'object',
+        additionalProperties: { type: 'integer' },
+        example: { composition: 1 },
+      },
+    },
+  },
+
+  PlanTrace: {
+    type: 'object',
+    description:
+      'Trazabilidad del plan (RF-41, RNF-11). No es parte del plan: el editor no la usa. Datos ficticios en ' +
+      'los ejemplos (RNF-08).',
+    properties: {
+      planId: { type: 'string', format: 'uuid' },
+      status: { $ref: '#/components/schemas/PlanStatus' },
+      generation: {
+        type: 'object',
+        nullable: true,
+        description: 'La generación asistida que produjo el plan, o `null` si el plan se copió de otro (RF-42).',
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          provider: { type: 'string', example: 'fake' },
+          model: { type: 'string', example: 'fake-deterministic' },
+          templateVersion: { type: 'string', example: 'plan_proposal_v13' },
+          contextSent: {
+            type: 'object',
+            description: 'El contexto anonimizado que se envió al servicio de IA, sin datos identificatorios (RNF-07).',
+          },
+          rawResponse: { type: 'string', nullable: true, description: 'La respuesta cruda del proveedor.' },
+          durationMs: { type: 'integer', example: 9200 },
+          inputTokens: { type: 'integer', nullable: true },
+          outputTokens: { type: 'integer', nullable: true },
+          reasoningTokens: { type: 'integer', nullable: true },
+          result: { type: 'string', enum: ['success'] },
+          validationResult: {
+            type: 'string',
+            enum: ['no_findings', 'warnings', 'blocking'],
+            description: 'Resultado de validar la propuesta tal como llegó, antes de cualquier edición.',
+          },
+          retrievalStatus: { type: 'string', nullable: true, enum: ['ok', 'empty', 'disabled', 'unavailable'] },
+          retrieval: {
+            type: 'object',
+            nullable: true,
+            description: 'Lo que el servicio de IA recuperó del corpus y envió en el prompt (DA-55).',
+          },
+          proposal: {
+            type: 'object',
+            nullable: true,
+            description:
+              'La propuesta tal como se creó el borrador: los siete textos, las comidas con sus opciones e ' +
+              'ítems, y el conteo de los hallazgos iniciales. Es la línea base de `modification` (DA-62). ' +
+              '`null` en un plan generado antes de T72.',
+          },
+          generatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      modification: {
+        type: 'object',
+        nullable: true,
+        description:
+          'Lo que cambió el profesional antes de aprobar (RF-41, DA-62), registrado en la aprobación. `null` ' +
+          'mientras el plan es un borrador. Cada ítem de la línea base se conservó, se quitó o se reemplazó ' +
+          '(un quitado y un agregado en la misma opción); los ítems se comparan por lo que referencian.',
+        properties: {
+          baseline: {
+            type: 'string',
+            enum: ['ai_generation', 'previous_plan', 'unavailable'],
+            description:
+              'Contra qué se comparó: la propuesta de la generación, el plan de origen de una copia (RF-42), o ' +
+              'nada (`unavailable`, un plan generado antes de T72: los conteos y el detalle son `null`).',
+          },
+          aiGenerationId: { type: 'string', format: 'uuid', nullable: true },
+          baselineItemCount: { type: 'integer', nullable: true, example: 32 },
+          keptItemCount: { type: 'integer', nullable: true, example: 28 },
+          addedItemCount: { type: 'integer', nullable: true, example: 1 },
+          removedItemCount: { type: 'integer', nullable: true, example: 1 },
+          replacedItemCount: { type: 'integer', nullable: true, example: 3 },
+          modifiedItemRatio: {
+            type: 'number',
+            nullable: true,
+            example: 0.125,
+            description:
+              'Proporción de ítems de la línea base que no llegaron igual a la aprobación: (quitados + ' +
+              'reemplazados) / línea base. Los agregados se cuentan aparte.',
+          },
+          editedTextFields: {
+            type: 'array',
+            items: { type: 'string' },
+            example: ['introduction'],
+            description: 'Los textos del plan que cambiaron (sin contar espacios en los extremos).',
+          },
+          removedCitationCount: { type: 'integer', example: 0, description: 'Citas que el profesional quitó (T50).' },
+          findings: {
+            type: 'object',
+            description: 'Hallazgos de la línea base (`null` sin línea base) y de la aprobación.',
+            properties: {
+              baseline: { allOf: [{ $ref: '#/components/schemas/PlanFindingCounts' }], nullable: true },
+              approved: { $ref: '#/components/schemas/PlanFindingCounts' },
+            },
+          },
+          summary: {
+            type: 'object',
+            nullable: true,
+            description: 'Detalle por comida, solo de las comidas con algún cambio.',
+            properties: {
+              meals: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    mealType: { type: 'string', enum: MEAL_TYPE_ENUM },
+                    status: { type: 'string', enum: ['kept', 'added', 'removed'] },
+                    instructionsEdited: { type: 'boolean' },
+                    optionsAdded: { type: 'integer' },
+                    optionsRemoved: { type: 'integer' },
+                    optionDescriptionsEdited: { type: 'integer' },
+                    added: { type: 'array', items: { $ref: '#/components/schemas/PlanModificationItem' } },
+                    removed: { type: 'array', items: { $ref: '#/components/schemas/PlanModificationItem' } },
+                    replaced: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          from: { $ref: '#/components/schemas/PlanModificationItem' },
+                          to: { $ref: '#/components/schemas/PlanModificationItem' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          recordedAt: { type: 'string', format: 'date-time' },
         },
       },
     },
@@ -677,6 +988,21 @@ const schemas = {
               'test del CD falla con ese valor o con `null` (versión de la IA que no lo informa).',
           },
           model: { type: 'string', nullable: true, example: 'gpt-6-luna', description: 'Modelo configurado (`AI_MODEL`).' },
+          rag: {
+            type: 'object',
+            nullable: true,
+            description:
+              'Estado del RAG del servicio de IA (T49): si está habilitado, la base del corpus, el modelo de ' +
+              'embeddings, la versión del corpus y la cantidad de fragmentos. `null` si la versión de la IA no lo ' +
+              'informa. La IA responde aunque el RAG no esté disponible: genera sin bibliografía.',
+            properties: {
+              enabled: { type: 'boolean', example: true },
+              database: { type: 'string', enum: ['ok', 'unavailable'], example: 'ok' },
+              model: { type: 'string', enum: ['ok', 'unavailable'], example: 'ok' },
+              corpus_version: { type: 'string', nullable: true, example: 'corpus-v2' },
+              fragments: { type: 'integer', nullable: true, example: 1597 },
+            },
+          },
           latencyMs: { type: 'integer', example: 12 },
         },
       },
@@ -701,8 +1027,10 @@ const schemas = {
             type: 'string',
             description:
               '`VALIDATION_ERROR`, `INVALID_JSON`, `BAD_REQUEST` (400); `UNAUTHORIZED` (401); ' +
-              '`FORBIDDEN` (403); `NOT_FOUND` (404); `CONFLICT` (409); `PAYLOAD_TOO_LARGE` (413); ' +
-              '`TOO_MANY_REQUESTS` (429); `INTERNAL_ERROR` ' +
+              '`FORBIDDEN` (403); `NOT_FOUND` (404); `CONFLICT`, `PLAN_APPROVED`, `PLAN_NOT_APPROVED`, ' +
+              '`PLAN_HAS_BLOCKING_FINDINGS`, `PLAN_CHANGED`, `RECIPE_HAS_BLOCKING_FINDINGS`, ' +
+              '`RECIPE_PROPOSAL_ALREADY_USED` (409); `PAYLOAD_TOO_LARGE` (413); ' +
+              '`TOO_MANY_REQUESTS`, `GENERATION_RATE_LIMITED` (429); `INTERNAL_ERROR` ' +
               '(500); `BAD_GATEWAY` (502); `IA_UNAVAILABLE`, `SERVICE_UNAVAILABLE` (503).',
             example: 'UNAUTHORIZED',
           },
@@ -711,7 +1039,9 @@ const schemas = {
             type: 'object',
             description:
               'Opcional. En errores de validación (y en un 409 por valor duplicado) trae `fields`; ' +
-              'en `IA_UNAVAILABLE` trae `reason`.',
+              'en `IA_UNAVAILABLE` trae `reason`; en `GENERATION_RATE_LIMITED` trae `retryAfterSeconds`; ' +
+              'en `PLAN_HAS_BLOCKING_FINDINGS` trae `blockingCount`; en `RECIPE_HAS_BLOCKING_FINDINGS` ' +
+              'trae `findings`.',
             properties: {
               fields: {
                 type: 'object',
@@ -731,6 +1061,14 @@ const schemas = {
                 ],
                 description:
                   'Por qué no se pudo usar el servicio de IA. Los tres últimos solo en la generación del plan.',
+              },
+              retryAfterSeconds: {
+                type: 'integer',
+                description: 'Segundos que faltan para que el nutricionista pueda volver a generar.',
+              },
+              blockingCount: {
+                type: 'integer',
+                description: 'Cantidad de hallazgos bloqueantes que impiden aprobar el plan.',
               },
             },
           },
@@ -805,6 +1143,23 @@ const responses = {
         example: errorExample(
           'TOO_MANY_REQUESTS',
           'Demasiados intentos de inicio de sesión. Probá de nuevo en unos minutos.',
+        ),
+      },
+    },
+  },
+
+  GenerationRateLimited: {
+    description:
+      'El nutricionista superó su límite de generaciones con IA del período (20 por hora por ' +
+      'defecto). No se llamó a la IA ni se creó nada. `details.retryAfterSeconds` indica cuándo ' +
+      'puede volver a generar.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'GENERATION_RATE_LIMITED',
+          'Alcanzaste el límite de generaciones de planes. Probá de nuevo más tarde.',
+          { retryAfterSeconds: 1800 },
         ),
       },
     },
@@ -1117,6 +1472,71 @@ const responses = {
     },
   },
 
+  RecipeGenerationUnavailable: {
+    description:
+      'La receta no se pudo generar y no se creó nada. Es recuperable: se puede reintentar. `reason`: los ' +
+      'mismos valores que en la generación de un plan.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample('IA_UNAVAILABLE', 'El servicio de IA no está disponible', { reason: 'provider_timeout' }),
+      },
+    },
+  },
+
+  PlanOrRecipeProposalNotFound: {
+    description:
+      'El paciente, el plan o la propuesta no existen para el nutricionista autenticado. Una propuesta de ' +
+      'otro plan cuenta como inexistente.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample('NOT_FOUND', 'La propuesta de receta no existe'),
+      },
+    },
+  },
+
+  GeneratedRecipeConflict: {
+    description:
+      'No se guardó ninguna receta. `RECIPE_HAS_BLOCKING_FINDINGS`: la receta editada tiene un ingrediente ' +
+      'que el paciente no puede consumir. `RECIPE_PROPOSAL_ALREADY_USED`: la propuesta ya se incorporó. ' +
+      '`PLAN_APPROVED`: el plan está aprobado (RF-42).',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        examples: {
+          bloqueos: {
+            summary: 'Con bloqueos',
+            value: errorExample(
+              'RECIPE_HAS_BLOCKING_FINDINGS',
+              'La receta tiene ingredientes que el paciente no puede consumir. Cambialos para incorporarla.',
+              {
+                findings: [
+                  {
+                    type: 'direct_condition',
+                    severity: 'blocking',
+                    message: 'Receta Tarta, ingrediente Leche: alergia del paciente (Leche)',
+                  },
+                ],
+              },
+            ),
+          },
+          usada: {
+            summary: 'Ya incorporada',
+            value: errorExample('RECIPE_PROPOSAL_ALREADY_USED', 'Esta propuesta ya se incorporó como receta.'),
+          },
+          aprobado: {
+            summary: 'Plan aprobado',
+            value: errorExample(
+              'PLAN_APPROVED',
+              'El plan está aprobado y no se puede modificar. Creá un plan nuevo a partir de este.',
+            ),
+          },
+        },
+      },
+    },
+  },
+
   GenerationCatalogTooLarge: {
     description:
       'El catálogo permitido para el paciente supera un tope del contrato del servicio de IA (DA-40): ' +
@@ -1131,6 +1551,79 @@ const responses = {
           'Hay 214 recetas candidatas para este paciente y la generación admite hasta 200. Generá menos comidas a la vez o da de baja recetas propias que no uses.',
           { kind: 'recipes', count: 214, limit: 200 },
         ),
+      },
+    },
+  },
+
+  PlanApproved: {
+    description: 'El plan está aprobado y no se puede modificar (RF-42). No se cambió nada.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'PLAN_APPROVED',
+          'El plan está aprobado y no se puede modificar. Creá un plan nuevo a partir de este.',
+        ),
+      },
+    },
+  },
+
+  PlanExportNotApproved: {
+    description: 'El plan es un borrador: solo se exporta uno aprobado (RF-49). No se registró nada.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'PLAN_NOT_APPROVED',
+          'Solo se exporta un plan aprobado. Aprobá el borrador para exportarlo.',
+        ),
+      },
+    },
+  },
+
+  PlanNotApproved: {
+    description:
+      'El plan de origen es un borrador: solo se crea un plan nuevo a partir de uno aprobado (RF-42, ' +
+      'DA-61). Un borrador se edita directamente. No se creó nada.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        example: errorExample(
+          'PLAN_NOT_APPROVED',
+          'Solo se crea un plan nuevo a partir de uno aprobado. Un borrador se edita directamente.',
+        ),
+      },
+    },
+  },
+
+  PlanApprovalConflict: {
+    description:
+      'El plan no se aprobó. `PLAN_APPROVED`: ya estaba aprobado. `PLAN_HAS_BLOCKING_FINDINGS`: la ' +
+      'revalidación con las condiciones vigentes del paciente encontró bloqueos (RF-46); los hallazgos ' +
+      'recién calculados quedan guardados en el borrador. `PLAN_CHANGED`: el borrador se editó mientras ' +
+      'se aprobaba.',
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/Error' },
+        examples: {
+          aprobado: {
+            summary: 'Ya aprobado',
+            value: errorExample(
+              'PLAN_APPROVED',
+              'El plan está aprobado y no se puede modificar. Creá un plan nuevo a partir de este.',
+            ),
+          },
+          bloqueos: {
+            summary: 'Con bloqueos',
+            value: errorExample('PLAN_HAS_BLOCKING_FINDINGS', 'El plan tiene 2 bloqueos. Corregilos antes de aprobar.', {
+              blockingCount: 2,
+            }),
+          },
+          cambiado: {
+            summary: 'Editado mientras se aprobaba',
+            value: errorExample('PLAN_CHANGED', 'El plan cambió mientras se aprobaba. Revisalo y volvé a aprobarlo.'),
+          },
+        },
       },
     },
   },

@@ -2,7 +2,16 @@
 // hipertensión, alergia alimentaria e intolerancia, más un paciente sin
 // condiciones y uno con rechazo de un grupo. C8 suma el objetivo "Bajar de
 // peso", el único con pautas de adecuación propias (OBE, T57), para que la
-// medición las ejercite siempre. Todo es ficticio (RNF-08).
+// medición las ejercite siempre. C9 a C12 (T79, DA-64) suman las poblaciones y
+// los objetivos nuevos: persona mayor que quiere subir de peso, embarazo,
+// lactancia y adolescente deportista. Todo es ficticio (RNF-08).
+//
+// Las categorías del objetivo (goalCategories) salen del texto de cada uno.
+//
+// Las fechas de nacimiento y del estado fisiológico son relativas al día en que
+// se carga el seed (bornAgo, daysFromToday). Así cada caso conserva su edad y su
+// población con el paso del tiempo (C10 sigue embarazada, C12 sigue adolescente)
+// y las mediciones siguen siendo comparables. Las edades son las del 10/12/2026.
 //
 // Los carga el seed como pacientes de nutricionista@nutria.com, y los usa
 // scripts/measure-generation.js, que los busca por nombre y apellido. Por eso
@@ -21,6 +30,26 @@
 // (cookingMinutesPerDay) son la versión estructurada del texto de la ficha
 // (T62): un false saca las recetas de ese método de la generación y del
 // selector. measure-generation arma con ellos el perfil de factibilidad.
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Medianoche UTC de hoy: las fechas del paciente son @db.Date (ver src/utils/age.js).
+function seedDay() {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+// Una fecha `days` días después de hoy (antes, si es negativo).
+function daysFromToday(days) {
+  return new Date(seedDay().getTime() + days * DAY_MS);
+}
+
+// Nacimiento hace `years` años y `days` días (0 < days < 365): la edad es `years`.
+function bornAgo(years, days) {
+  const today = seedDay();
+  const anniversary = Date.UTC(today.getUTCFullYear() - years, today.getUTCMonth(), today.getUTCDate());
+  return new Date(anniversary - days * DAY_MS);
+}
+
 const CLINICAL_CASES = [
   {
     code: 'C1',
@@ -29,12 +58,12 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Sofía',
         lastName: 'Medina',
-        birthDate: new Date('1990-07-21'),
+        birthDate: bornAgo(36, 142),
         phone: '+54 342 555-0511',
         email: 'sofia.medina@example.com',
         livesWith: 'Sola',
         goal: 'Ordenar las comidas de la semana',
-        goalCategory: 'other',
+        goalCategories: ['improve_habits'],
         referenceWeight: 58.0,
         medicalHistory: 'Celiaquía diagnosticada en 2021.',
         physicalActivity: 'Yoga dos veces por semana',
@@ -82,11 +111,11 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Ricardo',
         lastName: 'Benítez',
-        birthDate: new Date('1968-02-09'),
+        birthDate: bornAgo(58, 304),
         phone: '+54 342 555-0512',
         livesWith: 'Esposa e hijo',
         goal: 'Controlar glucemia',
-        goalCategory: 'other',
+        goalCategories: ['other'],
         referenceWeight: 88.0,
         medicalHistory: 'Diabetes tipo 2 diagnosticada en 2024.',
         medication: 'Metformina',
@@ -136,11 +165,11 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Elena',
         lastName: 'Quiroga',
-        birthDate: new Date('1959-12-03'),
+        birthDate: bornAgo(67, 7),
         phone: '+54 342 555-0513',
         livesWith: 'Sola',
         goal: 'Mejorar la alimentación',
-        goalCategory: 'other',
+        goalCategories: ['improve_habits'],
         referenceWeight: 70.0,
         medicalHistory: 'Hipertensión arterial en tratamiento desde 2015.',
         medication: 'Enalapril',
@@ -186,12 +215,12 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Pablo',
         lastName: 'Herrera',
-        birthDate: new Date('1995-04-17'),
+        birthDate: bornAgo(31, 237),
         phone: '+54 342 555-0514',
         email: 'pablo.herrera@example.com',
         livesWith: 'Con amigos',
         goal: 'Aumentar masa muscular',
-        goalCategory: 'other',
+        goalCategories: ['gain_muscle'],
         referenceWeight: 72.0,
         medicalHistory: 'Alergia al huevo desde la infancia.',
         physicalActivity: 'Gimnasio cuatro veces por semana',
@@ -239,11 +268,11 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Natalia',
         lastName: 'Vega',
-        birthDate: new Date('1988-09-28'),
+        birthDate: bornAgo(38, 73),
         phone: '+54 342 555-0515',
         livesWith: 'Pareja e hija',
         goal: 'Mejorar la digestión',
-        goalCategory: 'other',
+        goalCategories: ['other'],
         referenceWeight: 64.0,
         physicalActivity: 'Bicicleta los fines de semana',
         smoking: 'No fuma',
@@ -289,11 +318,11 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Federico',
         lastName: 'Luna',
-        birthDate: new Date('1983-01-30'),
+        birthDate: bornAgo(43, 314),
         phone: '+54 342 555-0516',
         livesWith: 'Esposa e hijos',
         goal: 'Comer más ordenado',
-        goalCategory: 'other',
+        goalCategories: ['improve_habits'],
         referenceWeight: 80.0,
         physicalActivity: 'Fútbol una vez por semana',
         smoking: 'No fuma',
@@ -340,10 +369,10 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Joaquín',
         lastName: 'Ruiz',
-        birthDate: new Date('2014-06-11'), // menor de edad
+        birthDate: bornAgo(12, 182), // menor de edad
         livesWith: 'Madre y hermana',
         goal: 'Mejorar hábitos alimentarios',
-        goalCategory: 'other',
+        goalCategories: ['improve_habits'],
         referenceWeight: 38.0,
         physicalActivity: 'Natación dos veces por semana',
         mealSchedule: 'Desayuno 7, almuerzo 12:30 en la escuela, merienda 17, cena 21',
@@ -390,11 +419,11 @@ const CLINICAL_CASES = [
       data: {
         firstName: 'Mariana',
         lastName: 'Paredes',
-        birthDate: new Date('1985-03-14'),
+        birthDate: bornAgo(41, 271),
         phone: '+54 342 555-0518',
         livesWith: 'Pareja',
         goal: 'Bajar de peso',
-        goalCategory: 'lose_weight',
+        goalCategories: ['lose_weight'],
         referenceWeight: 86.0,
         physicalActivity: 'Camina 30 minutos tres veces por semana',
         smoking: 'No fuma',
@@ -427,6 +456,217 @@ const CLINICAL_CASES = [
           measurements: [
             { type: 'weight', value: 86.0, unit: 'kg' },
             { type: 'height', value: 165, unit: 'cm' },
+          ],
+          habits: [],
+        },
+      ],
+    },
+  },
+  {
+    code: 'C9',
+    title: 'Persona mayor que quiere subir de peso',
+    patient: {
+      data: {
+        firstName: 'Norma',
+        lastName: 'Castillo',
+        birthDate: bornAgo(68, 222),
+        phone: '+54 342 555-0519',
+        livesWith: 'Pareja',
+        goal: 'Subir de peso y mejorar la alimentación',
+        goalCategories: ['gain_weight', 'improve_habits'],
+        referenceWeight: 47.0,
+        physicalActivity: 'Muy poca, camina 30 minutos por semana',
+        smoking: 'No fuma',
+        alcohol: 'No toma',
+        mealSchedule: 'No desayuna, almuerzo 12:30, cena 20:30',
+        sleepSchedule: 'De 0 a 7',
+        cooks: true,
+        likesCooking: true,
+        cookingTime: '40 minutos por día',
+        homeEquipment: 'Horno, anafe y microondas',
+        hasOven: true,
+        hasStovetop: true,
+        hasMicrowave: true,
+        cookingMinutesPerDay: 40,
+        usualShoppingPlace: 'Almacén del barrio',
+        mealsOutsideHome: 'Ninguna',
+        occupation: 'Jubilada',
+        workContext: 'En la casa',
+        intakePatterns: 'Generalmente no come entre comidas, a veces una fruta o algo dulce',
+        attendsAccompanied: false,
+        registrationComplete: true,
+        dataCompletedAt: new Date(),
+      },
+      conditions: [
+        { type: 'rejection', foodGroup: 'Panificados y harinas', observations: 'Dice que le caen pesados' },
+        { type: 'intolerance', food: 'Leche', observations: 'Intolerancia a la lactosa' },
+      ],
+      consultations: [
+        {
+          date: '2026-12-01',
+          type: 'first',
+          motivation: 'Bajó de peso en el último año',
+          decisionOrigin: 'Propia',
+          measurements: [
+            { type: 'weight', value: 41.0, unit: 'kg' },
+            { type: 'height', value: 156, unit: 'cm' },
+          ],
+          habits: [],
+        },
+      ],
+    },
+  },
+  {
+    code: 'C10',
+    title: 'Embarazo',
+    patient: {
+      data: {
+        firstName: 'Carla',
+        lastName: 'Gutiérrez',
+        birthDate: bornAgo(32, 115),
+        phone: '+54 342 555-0520',
+        livesWith: 'Pareja',
+        goal: 'Alimentarse bien durante el embarazo',
+        goalCategories: ['improve_habits'],
+        physiologicalState: 'pregnancy',
+        physiologicalStateSince: daysFromToday(-131),
+        physiologicalStateUntil: daysFromToday(149), // fecha probable de parto
+        referenceWeight: 62.0,
+        physicalActivity: 'Camina 40 minutos todos los días',
+        smoking: 'No fuma',
+        alcohol: 'No toma',
+        mealSchedule: 'Desayuno 8, almuerzo 13, merienda 17, cena 21',
+        sleepSchedule: 'De 23 a 7:30',
+        cooks: true,
+        likesCooking: true,
+        cookingTime: '30 minutos por día',
+        homeEquipment: 'Horno, anafe y microondas',
+        hasOven: true,
+        hasStovetop: true,
+        hasMicrowave: true,
+        cookingMinutesPerDay: 30,
+        usualShoppingPlace: 'Supermercado y verdulería',
+        mealsOutsideHome: 'Ninguna',
+        occupation: 'Docente',
+        workContext: 'Escuela, de 8 a 12 h',
+        attendsAccompanied: false,
+        registrationComplete: true,
+        dataCompletedAt: new Date(),
+      },
+      conditions: [],
+      consultations: [
+        {
+          date: '2026-11-20',
+          type: 'first',
+          motivation: 'Primer embarazo, quiere cuidarse',
+          decisionOrigin: 'Propia',
+          measurements: [
+            { type: 'weight', value: 64.0, unit: 'kg' },
+            { type: 'height', value: 163, unit: 'cm' },
+          ],
+          habits: [],
+        },
+      ],
+    },
+  },
+  {
+    code: 'C11',
+    title: 'Lactancia',
+    patient: {
+      data: {
+        firstName: 'Julieta',
+        lastName: 'Romero',
+        birthDate: bornAgo(35, 256),
+        phone: '+54 342 555-0521',
+        livesWith: 'Pareja e hija recién nacida',
+        goal: 'Alimentarse bien mientras amamanta',
+        goalCategories: ['improve_habits'],
+        physiologicalState: 'lactation',
+        physiologicalStateSince: daysFromToday(-59),
+        referenceWeight: 66.0,
+        physicalActivity: 'Ninguna por ahora',
+        smoking: 'No fuma',
+        alcohol: 'No toma',
+        mealSchedule: 'Come cuando puede, sin horarios fijos',
+        sleepSchedule: 'Interrumpido por la bebé',
+        cooks: true,
+        likesCooking: false,
+        cookingTime: '15 minutos por día',
+        homeEquipment: 'Anafe y microondas',
+        hasOven: false,
+        hasStovetop: true,
+        hasMicrowave: true,
+        cookingMinutesPerDay: 15,
+        usualShoppingPlace: 'Supermercado, con envío a domicilio',
+        mealsOutsideHome: 'Ninguna',
+        occupation: 'Diseñadora, de licencia',
+        workContext: 'Licencia por maternidad',
+        attendsAccompanied: false,
+        registrationComplete: true,
+        dataCompletedAt: new Date(),
+      },
+      conditions: [],
+      consultations: [
+        {
+          date: '2026-12-02',
+          type: 'first',
+          motivation: 'Quiere comer mejor durante la lactancia',
+          decisionOrigin: 'Propia',
+          measurements: [
+            { type: 'weight', value: 68.0, unit: 'kg' },
+            { type: 'height', value: 168, unit: 'cm' },
+          ],
+          habits: [],
+        },
+      ],
+    },
+  },
+  {
+    code: 'C12',
+    title: 'Adolescente deportista',
+    patient: {
+      data: {
+        firstName: 'Bruno',
+        lastName: 'Acuña',
+        birthDate: bornAgo(16, 98), // menor de edad
+        livesWith: 'Padres y hermano',
+        goal: 'Rendir mejor en fútbol',
+        goalCategories: ['sports_performance'],
+        referenceWeight: 60.0,
+        physicalActivity: 'Fútbol: entrena cuatro veces por semana y juega los sábados',
+        smoking: 'No fuma',
+        alcohol: 'No toma',
+        mealSchedule: 'Desayuno 7, almuerzo 13, merienda 17:30 antes de entrenar, cena 21:30',
+        sleepSchedule: 'De 23 a 7',
+        cooks: true,
+        likesCooking: false,
+        cookingTime: 'Cocina el padre, 45 minutos por día',
+        homeEquipment: 'Horno, anafe y microondas',
+        hasOven: true,
+        hasStovetop: true,
+        hasMicrowave: true,
+        cookingMinutesPerDay: 45,
+        usualShoppingPlace: 'Supermercado',
+        mealsOutsideHome: 'Merienda en el club algunos días',
+        occupation: 'Estudiante',
+        workContext: 'Escuela de 7:30 a 12:30',
+        guardianName: 'Martín Acuña',
+        guardianRelationship: 'Padre',
+        guardianContact: '+54 342 555-0522',
+        attendsAccompanied: true,
+        registrationComplete: true,
+        dataCompletedAt: new Date(),
+      },
+      conditions: [],
+      consultations: [
+        {
+          date: '2026-11-28',
+          type: 'first',
+          motivation: 'Lo manda el club',
+          decisionOrigin: 'Familiar',
+          measurements: [
+            { type: 'weight', value: 60.0, unit: 'kg' },
+            { type: 'height', value: 172, unit: 'cm' },
           ],
           habits: [],
         },

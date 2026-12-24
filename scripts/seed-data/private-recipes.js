@@ -19,6 +19,14 @@ const { BREAKFAST_AND_SNACK, LUNCH_AND_DINNER, steps } = require('./recipes');
 
 const CONTROL_NOTE = 'Receta de control: dato de prueba para verificar las reglas por patología.';
 
+// Alimentos propios de nutricionista@nutria.com (T15): solo los ve esa cuenta, y sus
+// recetas propias pueden usarlos, como en la API. Las galletas de arroz integral suman
+// un integral sin TACC para desayuno y merienda, que el catálogo común no tiene (T51).
+const PRIVATE_FOODS = [
+  { name: 'Kéfir', group: 'Leches y yogures', categories: ['protein'] },
+  { name: 'Galletas de arroz integral', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate', 'fiber'] },
+];
+
 const PRIVATE_RECIPES = [
   // Desayuno y merienda
   {
@@ -49,7 +57,7 @@ const PRIVATE_RECIPES = [
       { food: 'Banana', quantityDescription: '2 unidades' },
       { food: 'Avena arrollada', quantityDescription: '1 taza' },
       { food: 'Huevo', quantityDescription: '2 unidades' },
-      { food: 'Yogur natural', quantityDescription: '1/2 pote' },
+      { food: 'Yogur descremado', quantityDescription: '1/2 pote' },
       { food: 'Pasas de uva', quantityDescription: '2 cucharadas' },
     ],
     preparation: steps(
@@ -183,7 +191,92 @@ const PRIVATE_RECIPES = [
     ),
     finalNote: 'Rinde 8 porciones. Sin azúcar agregada.',
   },
+  // Integrales sin TACC para desayuno y merienda (T51): fuera de la avena sin TACC,
+  // que en celiaquía se modera, el catálogo no tenía ninguno.
+  {
+    name: 'Galletas de arroz integral con queso untable y frutillas',
+    cookingMethod: 'no_cooking',
+    timeMinutes: 5,
+    mealTypes: BREAKFAST_AND_SNACK,
+    ingredients: [
+      { food: 'Galletas de arroz integral', quantityDescription: '3 unidades' },
+      { food: 'Queso untable descremado', quantityDescription: '2 cucharadas' },
+      { food: 'Frutilla', quantityDescription: '4 unidades' },
+    ],
+    preparation: steps('Untar las galletas con el queso.', 'Cubrir con las frutillas cortadas en láminas.'),
+    finalNote: 'Rinde 1 porción.',
+  },
+  {
+    name: 'Amaranto inflado con yogur y banana',
+    cookingMethod: 'no_cooking',
+    timeMinutes: 3,
+    mealTypes: BREAKFAST_AND_SNACK,
+    ingredients: [
+      { food: 'Amaranto', quantityDescription: '3 cucharadas, inflado' },
+      { food: 'Yogur descremado', quantityDescription: '1 pote' },
+      { food: 'Banana', quantityDescription: '1 unidad' },
+    ],
+    preparation: steps('Servir el yogur en un bowl.', 'Sumar la banana en rodajas y el amaranto inflado.'),
+    finalNote: 'Rinde 1 porción.',
+  },
+  {
+    name: 'Galletas de arroz integral con palta y huevo',
+    cookingMethod: 'stovetop',
+    timeMinutes: 10,
+    mealTypes: BREAKFAST_AND_SNACK,
+    ingredients: [
+      { food: 'Galletas de arroz integral', quantityDescription: '3 unidades' },
+      { food: 'Palta', quantityDescription: '1/4 unidad' },
+      { food: 'Huevo', quantityDescription: '1 unidad' },
+    ],
+    preparation: steps(
+      'Hervir el huevo 10 minutos y cortarlo en rodajas.',
+      'Pisar la palta sobre las galletas y cubrir con el huevo.',
+    ),
+    finalNote: 'Rinde 1 porción.',
+  },
+
   // Almuerzo y cena
+  // Pescado graso (T51): caballa y sardinas casi no aparecían en las recetas.
+  {
+    name: 'Ensalada tibia de quinoa con caballa y zanahoria',
+    cookingMethod: 'stovetop',
+    timeMinutes: 20,
+    mealTypes: LUNCH_AND_DINNER,
+    ingredients: [
+      { food: 'Quinoa', quantityDescription: '1/2 taza cruda' },
+      { food: 'Caballa', quantityDescription: '1 lata al natural' },
+      { food: 'Zanahoria', quantityDescription: '1 unidad rallada' },
+      { food: 'Espinaca', quantityDescription: '1 taza' },
+      { food: 'Aceite de oliva', quantityDescription: '1 cucharada' },
+      { food: 'Perejil', quantityDescription: '1 cucharada, picado' },
+    ],
+    preparation: steps(
+      'Lavar la quinoa y hervirla 15 minutos.',
+      'Mezclarla tibia con la caballa escurrida, la zanahoria y la espinaca.',
+      'Condimentar con el aceite y el perejil picado.',
+    ),
+    finalNote: 'Rinde 1 porción.',
+  },
+  {
+    name: 'Caballa al horno con batata y brócoli',
+    cookingMethod: 'oven',
+    timeMinutes: 30,
+    mealTypes: LUNCH_AND_DINNER,
+    ingredients: [
+      { food: 'Caballa', quantityDescription: '1 filete fresco' },
+      { food: 'Batata', quantityDescription: '1 unidad mediana' },
+      { food: 'Brócoli', quantityDescription: '1 taza' },
+      { food: 'Limón', quantityDescription: '1/2 unidad' },
+      { food: 'Aceite de oliva', quantityDescription: '1 cucharada' },
+      { food: 'Pimentón', quantityDescription: 'Una pizca' },
+    ],
+    preparation: steps(
+      'Cortar la batata en rodajas y hornearla 15 minutos con el aceite y el pimentón.',
+      'Sumar la caballa con jugo de limón y el brócoli, y hornear 15 minutos más.',
+    ),
+    finalNote: 'Rinde 1 porción.',
+  },
   {
     name: 'Ensalada de tofu, repollo colorado y choclo',
     cookingMethod: 'no_cooking',
@@ -197,11 +290,12 @@ const PRIVATE_RECIPES = [
       { food: 'Semillas de sésamo', quantityDescription: '1 cucharadita' },
       { food: 'Limón', quantityDescription: '1/2 unidad' },
       { food: 'Aceite de oliva', quantityDescription: '1 cucharada' },
+      { food: 'Pimienta', quantityDescription: 'A gusto' },
     ],
     preparation: steps(
       'Cortar el repollo y rallar la zanahoria.',
       'Agregar el tofu en cubos y el choclo.',
-      'Condimentar con limón, aceite y sésamo.',
+      'Condimentar con limón, aceite, sésamo y pimienta.',
     ),
     finalNote: 'Rinde 1 porción. Sin lácteos ni huevo.',
   },
@@ -216,11 +310,12 @@ const PRIVATE_RECIPES = [
       { food: 'Espárragos', quantityDescription: '1 atado chico' },
       { food: 'Aceite de oliva', quantityDescription: '1 cucharada' },
       { food: 'Limón', quantityDescription: '1/2 unidad' },
+      { food: 'Perejil', quantityDescription: '1 cucharada, picado' },
     ],
     preparation: steps(
       'Hornear la batata en rodajas 15 minutos.',
       'Agregar el salmón y los espárragos y hornear 15 minutos más.',
-      'Servir con limón.',
+      'Servir con limón y perejil picado.',
     ),
     finalNote: 'Rinde 1 porción.',
   },
@@ -296,9 +391,10 @@ const PRIVATE_RECIPES = [
       { food: 'Morrón', quantityDescription: '1/2 unidad' },
       { food: 'Leche', quantityDescription: '1/4 taza' },
       { food: 'Aceitunas', quantityDescription: '6 unidades' },
+      { food: 'Nuez moscada', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
-      'Hervir y pisar las papas con la leche.',
+      'Hervir y pisar las papas con la leche y la nuez moscada.',
       'Rehogar la cebolla y el morrón, agregar la carne y las aceitunas.',
       'Armar capas de carne y puré en una fuente y gratinar 20 minutos.',
     ),
@@ -314,12 +410,13 @@ const PRIVATE_RECIPES = [
       { food: 'Aceite de girasol', quantityDescription: '3 cucharadas' },
       { food: 'Espinaca', quantityDescription: '2 atados' },
       { food: 'Huevo', quantityDescription: '3 unidades' },
-      { food: 'Queso fresco', quantityDescription: '100 g' },
+      { food: 'Queso fresco descremado', quantityDescription: '100 g' },
       { food: 'Cebolla', quantityDescription: '1 unidad' },
+      { food: 'Nuez moscada', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
       'Formar la masa con la premezcla, el aceite, un huevo y agua; estirar en el molde.',
-      'Rehogar la cebolla y la espinaca y mezclar con los huevos y el queso.',
+      'Rehogar la cebolla y la espinaca y mezclar con los huevos, el queso y la nuez moscada.',
       'Rellenar y hornear 40 minutos.',
     ),
     finalNote: 'Rinde 4 porciones.',
@@ -356,10 +453,11 @@ const PRIVATE_RECIPES = [
       { food: 'Zapallito', quantityDescription: '2 unidades' },
       { food: 'Tomate en conserva', quantityDescription: '1 lata' },
       { food: 'Mozzarella', quantityDescription: '100 g' },
+      { food: 'Albahaca', quantityDescription: 'A gusto' },
     ],
     preparation: steps(
       'Rehogar la espinaca y los zapallitos en rodajas.',
-      'Armar capas de masa, verduras, ricota y salsa de tomate.',
+      'Armar capas de masa, verduras, ricota y salsa de tomate con albahaca.',
       'Cubrir con mozzarella y hornear 35 minutos.',
     ),
     finalNote: 'Rinde 4 porciones.',
@@ -376,10 +474,11 @@ const PRIVATE_RECIPES = [
       { food: 'Carne picada magra', quantityDescription: '150 g' },
       { food: 'Tomate en conserva', quantityDescription: '1 lata' },
       { food: 'Cebolla', quantityDescription: '1 unidad' },
+      { food: 'Laurel', quantityDescription: '1 hoja' },
     ],
     preparation: steps(
       'Hervir y pisar las papas, mezclar con el huevo y la harina y formar los ñoquis.',
-      'Preparar el tuco con la cebolla, la carne y el tomate.',
+      'Preparar el tuco con la cebolla, la carne, el tomate y el laurel.',
       'Hervir los ñoquis hasta que suban y servir con la salsa.',
     ),
     finalNote: 'Rinde 3 porciones.',
@@ -395,10 +494,11 @@ const PRIVATE_RECIPES = [
       { food: 'Huevo', quantityDescription: '1 unidad' },
       { food: 'Queso rallado', quantityDescription: '3 cucharadas' },
       { food: 'Tomate en conserva', quantityDescription: '1 lata' },
+      { food: 'Nuez moscada', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
       'Cocinar el zapallo al vapor y hacer un puré seco.',
-      'Mezclar con el huevo, el queso y la harina, y formar los ñoquis.',
+      'Mezclar con el huevo, el queso, la harina y la nuez moscada, y formar los ñoquis.',
       'Hervirlos y servir con la salsa de tomate.',
     ),
     finalNote: 'Rinde 3 porciones.',
@@ -475,10 +575,11 @@ const PRIVATE_RECIPES = [
       { food: 'Tomate', quantityDescription: '1 unidad' },
       { food: 'Cebolla', quantityDescription: '1/4 unidad' },
       { food: 'Aceite de oliva', quantityDescription: '1 cucharada' },
+      { food: 'Perejil', quantityDescription: '1 cucharada, picado' },
     ],
     preparation: steps(
       'Hervir la mandioca hasta que esté tierna.',
-      'Hornear el surubí 20 minutos.',
+      'Hornear el surubí 20 minutos y servirlo con el perejil picado.',
       'Servir con el tomate y la cebolla en ensalada.',
     ),
     finalNote: 'Rinde 1 porción.',
@@ -496,9 +597,10 @@ const PRIVATE_RECIPES = [
       { food: 'Cebolla', quantityDescription: '1 unidad' },
       { food: 'Morrón', quantityDescription: '1/2 unidad' },
       { food: 'Arroz blanco', quantityDescription: '1/2 taza' },
+      { food: 'Pimentón', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
-      'Rehogar la cebolla y el morrón, agregar el tomate.',
+      'Rehogar la cebolla y el morrón, y agregar el tomate y el pimentón.',
       'Sumar el arroz y agua y cocinar 12 minutos.',
       'Agregar los mariscos y cocinar 5 minutos más.',
     ),
@@ -535,11 +637,12 @@ const PRIVATE_RECIPES = [
       { food: 'Papa', quantityDescription: '2 unidades' },
       { food: 'Leche', quantityDescription: '1/4 taza' },
       { food: 'Aceite de girasol', quantityDescription: '1 cucharada' },
+      { food: 'Perejil', quantityDescription: '1 cucharada, picado' },
     ],
     preparation: steps(
       'Hervir las papas y pisarlas con la leche.',
       'Dorar la cebolla en tiras.',
-      'Agregar el hígado en tiras y cocinar 4 minutos.',
+      'Agregar el hígado en tiras, cocinar 4 minutos y terminar con el perejil picado.',
     ),
     finalNote: 'Rinde 1 porción.',
   },
@@ -554,9 +657,10 @@ const PRIVATE_RECIPES = [
       { food: 'Zanahoria', quantityDescription: '2 unidades' },
       { food: 'Ajo', quantityDescription: '2 dientes' },
       { food: 'Aceite de oliva', quantityDescription: '1 cucharada' },
+      { food: 'Orégano', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
-      'Condimentar el cordero con el ajo y el aceite.',
+      'Condimentar el cordero con el ajo, el orégano y el aceite.',
       'Hornear con las verduras a temperatura media 80 minutos.',
     ),
     finalNote: 'Rinde 2 porciones.',
@@ -572,9 +676,10 @@ const PRIVATE_RECIPES = [
       { food: 'Manzana', quantityDescription: '1 unidad' },
       { food: 'Cebolla', quantityDescription: '1 unidad' },
       { food: 'Aceite de oliva', quantityDescription: '1 cucharada' },
+      { food: 'Pimienta', quantityDescription: 'A gusto' },
     ],
     preparation: steps(
-      'Hornear el lomo con la cebolla 40 minutos.',
+      'Condimentar el lomo con la pimienta y hornearlo con la cebolla 40 minutos.',
       'Hervir la batata con la manzana y pisarlas.',
       'Servir el lomo en rodajas con el puré.',
     ),
@@ -611,10 +716,11 @@ const PRIVATE_RECIPES = [
       { food: 'Zanahoria', quantityDescription: '1 unidad' },
       { food: 'Arroz blanco', quantityDescription: '1/2 taza' },
       { food: 'Lechuga', quantityDescription: 'A gusto' },
+      { food: 'Perejil', quantityDescription: '1 cucharada, picado' },
     ],
     preparation: steps(
       'Hidratar la soja en agua caliente y escurrir.',
-      'Mezclar con la avena, la cebolla y la zanahoria ralladas, formar medallones y dorarlos.',
+      'Mezclar con la avena, la cebolla y la zanahoria ralladas y el perejil picado, formar medallones y dorarlos.',
       'Servir con arroz hervido y lechuga.',
     ),
     finalNote: 'Rinde 2 porciones. Sin huevo ni lácteos.',
@@ -631,10 +737,11 @@ const PRIVATE_RECIPES = [
       { food: 'Cebolla de verdeo', quantityDescription: '1 rama' },
       { food: 'Arroz integral', quantityDescription: '1/2 taza' },
       { food: 'Aceite de girasol', quantityDescription: '1 cucharada' },
+      { food: 'Pimentón', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
       'Hervir el arroz integral 30 minutos.',
-      'Dorar el tofu y saltear las verduras.',
+      'Dorar el tofu con el pimentón y saltear las verduras.',
       'Servir el salteado sobre el arroz.',
     ),
     finalNote: 'Rinde 2 porciones. Sin lácteos ni huevo.',
@@ -651,9 +758,10 @@ const PRIVATE_RECIPES = [
       { food: 'Huevo', quantityDescription: '1 unidad' },
       { food: 'Tomate en conserva', quantityDescription: '1 lata' },
       { food: 'Queso rallado', quantityDescription: '3 cucharadas' },
+      { food: 'Nuez moscada', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
-      'Hervir y picar la acelga, y mezclar con la ricota y el huevo.',
+      'Hervir y picar la acelga, y mezclar con la ricota, el huevo y la nuez moscada.',
       'Rellenar y enrollar las placas.',
       'Cubrir con salsa de tomate y queso y hornear 25 minutos.',
     ),
@@ -672,9 +780,10 @@ const PRIVATE_RECIPES = [
       { food: 'Zapallo', quantityDescription: '1 trozo' },
       { food: 'Choclo', quantityDescription: '1 unidad' },
       { food: 'Cebolla', quantityDescription: '1 unidad' },
+      { food: 'Laurel', quantityDescription: '1 hoja' },
     ],
     preparation: steps(
-      'Hervir el pollo con la cebolla 30 minutos.',
+      'Hervir el pollo con la cebolla y el laurel 30 minutos.',
       'Agregar las verduras en trozos grandes según su tiempo de cocción.',
       'Servir el pollo con las verduras.',
     ),
@@ -693,9 +802,10 @@ const PRIVATE_RECIPES = [
       { food: 'Durazno', quantityDescription: '1 unidad' },
       { food: 'Cebolla', quantityDescription: '1 unidad' },
       { food: 'Morrón', quantityDescription: '1/2 unidad' },
+      { food: 'Pimentón', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
-      'Dorar la carne y rehogar la cebolla y el morrón.',
+      'Dorar la carne y rehogar la cebolla y el morrón con el pimentón.',
       'Agregar el zapallo, la papa, el choclo y agua, y cocinar 30 minutos.',
       'Sumar el durazno en cubos al final.',
     ),
@@ -731,9 +841,10 @@ const PRIVATE_RECIPES = [
       { food: 'Rúcula', quantityDescription: '1 taza' },
       { food: 'Tomate', quantityDescription: '1 unidad' },
       { food: 'Aceite de oliva', quantityDescription: '1 cucharadita' },
+      { food: 'Ají molido', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
-      'Hornear el vacío a temperatura media 70 minutos.',
+      'Condimentar el vacío con el ají molido y hornearlo a temperatura media 70 minutos.',
       'Agregar la batata en rodajas los últimos 30 minutos.',
       'Servir con la ensalada.',
     ),
@@ -749,8 +860,9 @@ const PRIVATE_RECIPES = [
       { food: 'Batata', quantityDescription: '1 unidad' },
       { food: 'Espinaca', quantityDescription: '1 taza' },
       { food: 'Limón', quantityDescription: '1/2 unidad' },
+      { food: 'Perejil', quantityDescription: '1 cucharada, picado' },
     ],
-    preparation: steps('Hervir y pisar la batata.', 'Saltear la espinaca.', 'Grillar la caballa y servir con limón.'),
+    preparation: steps('Hervir y pisar la batata.', 'Saltear la espinaca.', 'Grillar la caballa y servir con limón y perejil picado.'),
     finalNote: 'Rinde 1 porción.',
   },
   {
@@ -765,11 +877,12 @@ const PRIVATE_RECIPES = [
       { food: 'Morrón', quantityDescription: '1/2 unidad' },
       { food: 'Ajo', quantityDescription: '1 diente' },
       { food: 'Aceite de girasol', quantityDescription: '1 cucharada' },
+      { food: 'Perejil', quantityDescription: '1 cucharada, picado' },
     ],
     preparation: steps(
       'Hidratar los fideos en agua caliente.',
       'Saltear el ajo, el verdeo y el morrón, y agregar los langostinos.',
-      'Sumar los fideos y saltear 2 minutos.',
+      'Sumar los fideos y el perejil picado, y saltear 2 minutos.',
     ),
     finalNote: 'Rinde 1 porción. Sin TACC.',
   },
@@ -785,9 +898,10 @@ const PRIVATE_RECIPES = [
       { food: 'Zanahoria', quantityDescription: '2 unidades' },
       { food: 'Cebolla', quantityDescription: '1 unidad' },
       { food: 'Ajo', quantityDescription: '3 dientes' },
+      { food: 'Pimentón', quantityDescription: 'Una pizca' },
     ],
     preparation: steps(
-      'Condimentar el pollo con el ajo.',
+      'Condimentar el pollo con el ajo y el pimentón.',
       'Disponerlo en una fuente con las verduras en trozos.',
       'Hornear a temperatura media 80 minutos.',
     ),
@@ -871,4 +985,4 @@ const CONTROL_RECIPES = [
 
 const CONTROL_RECIPE_NAMES = CONTROL_RECIPES.map(({ name }) => name);
 
-module.exports = { PRIVATE_RECIPES, CONTROL_RECIPES, CONTROL_RECIPE_NAMES };
+module.exports = { PRIVATE_FOODS, PRIVATE_RECIPES, CONTROL_RECIPES, CONTROL_RECIPE_NAMES };

@@ -12,7 +12,9 @@ const app = express();
 // limit del login cuenta por esa IP.
 app.set('trust proxy', 1);
 
-app.use(cors({ origin: config.corsOrigins }));
+// Content-Disposition trae el nombre del PDF exportado (T64): sin exponerlo, el
+// navegador no deja leerlo desde otro origen.
+app.use(cors({ origin: config.corsOrigins, exposedHeaders: ['Content-Disposition'] }));
 app.use(express.json());
 app.use(routes);
 

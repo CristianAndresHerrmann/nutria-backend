@@ -46,8 +46,7 @@ const ingredientsField = z
   );
 
 // Nombre, tipos de comida e ingredientes obligatorios; el resto es opcional. El
-// dueño sale del token y el origen lo pone el servidor (professional en este
-// incremento): mandarlos da 400 (strictObject).
+// dueño sale del token y el origen lo pone el servidor: mandarlos da 400 (strictObject).
 const recipeFields = {
   name: catalogName('El nombre de la receta'),
   preparation: textField(5000),
@@ -90,4 +89,10 @@ const listRecipesQuerySchema = z.strictObject({
   patientId: optionalField(z.guid('El paciente no es válido')),
 });
 
-module.exports = { createRecipeSchema, updateRecipeSchema, setRecipeAvailabilitySchema, listRecipesQuerySchema };
+module.exports = {
+  recipeFields,
+  createRecipeSchema,
+  updateRecipeSchema,
+  setRecipeAvailabilitySchema,
+  listRecipesQuerySchema,
+};

@@ -1,0 +1,901 @@
+{
+ "status": "approved",
+ "approvedAt": "2026-12-22T15:00:00.000Z",
+ "updatedAt": "2026-12-22T15:00:00.000Z",
+ "situationalDiagnosis": "Trabajás desde casa, tenés horarios flexibles, cocinás y disfrutás hacerlo. Tenés intolerancia a la leche y querés mejorar la digestión.",
+ "introduction": null,
+ "objectives": null,
+ "generalRecommendations": null,
+ "contextualRecommendations": "Elegí leche deslactosada si querés incluir leche. Podés alternarla con yogur o queso, según tu tolerancia. Priorizá verduras variadas en almuerzos y cenas, y agua como bebida principal. Como cocinás en casa y no comés fuera, podés preparar las opciones al momento o dejar algunas listas para facilitar la rutina.",
+ "clinicalRecommendations": null,
+ "thematicRecommendations": null,
+ "patient": {
+  "firstName": "Paciente",
+  "lastName": "Ficticio C5"
+ },
+ "nutritionist": {
+  "name": "Lic. Ejemplo Ficticio"
+ },
+ "meals": [
+  {
+   "mealType": "breakfast",
+   "instructions": null,
+   "options": [
+    {
+     "order": 1,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Avena sin TACC remojada con bebida de soja y manzana",
+        "name": "Avena sin TACC remojada con bebida de soja y manzana",
+        "preparation": "1. Mezclar la avena, la chía y la bebida de soja en un frasco.\n2. Dejar en la heladera toda la noche.\n3. Agregar la manzana rallada antes de servir.",
+        "finalNote": "Rinde 1 porción. Se prepara la noche anterior. Sin lácteos.",
+        "ingredients": [
+         {
+          "quantityDescription": "3 cucharadas",
+          "food": {
+           "name": "Avena sin TACC"
+          }
+         },
+         {
+          "quantityDescription": "1 vaso",
+          "food": {
+           "name": "Bebida de soja"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Manzana"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharadita",
+          "food": {
+           "name": "Semillas de chía"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "order": 2,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Panqueques de avena sin TACC y manzana",
+        "name": "Panqueques de avena sin TACC y manzana",
+        "preparation": "1. Licuar la avena con el huevo y la leche.\n2. Cocinar los panqueques en una sartén caliente.\n3. Rellenar con la manzana rallada.",
+        "finalNote": "Rinde 3 panqueques.",
+        "ingredients": [
+         {
+          "quantityDescription": "1/2 taza",
+          "food": {
+           "name": "Avena sin TACC"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Huevo"
+          }
+         },
+         {
+          "quantityDescription": "1/2 taza",
+          "food": {
+           "name": "Leche deslactosada"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Manzana"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "order": 3,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Tostadas de arroz con ricota y frutillas",
+        "name": "Tostadas de arroz con ricota y frutillas",
+        "preparation": "1. Untar las tostadas con la ricota.\n2. Cubrir con las frutillas cortadas en láminas.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "3 unidades",
+          "food": {
+           "name": "Tostadas de arroz"
+          }
+         },
+         {
+          "quantityDescription": "2 cucharadas",
+          "food": {
+           "name": "Ricota descremada"
+          }
+         },
+         {
+          "quantityDescription": "4 unidades",
+          "food": {
+           "name": "Frutilla"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "order": 4,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Pan integral con queso untable y tomate",
+        "name": "Pan integral con queso untable y tomate",
+        "preparation": "1. Tostar el pan, si se prefiere.\n2. Untar con el queso.\n3. Agregar el tomate en rodajas y espolvorear el orégano.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "2 rodajas",
+          "food": {
+           "name": "Pan integral"
+          }
+         },
+         {
+          "quantityDescription": "2 cucharadas",
+          "food": {
+           "name": "Queso untable descremado"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Tomate"
+          }
+         },
+         {
+          "quantityDescription": "Una pizca",
+          "food": {
+           "name": "Orégano"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": null,
+       "foodGroupName": "Frutas frescas",
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "mealType": "lunch",
+   "instructions": null,
+   "options": [
+    {
+     "order": 1,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Merluza a la plancha con arroz integral y brócoli",
+        "name": "Merluza a la plancha con arroz integral y brócoli",
+        "preparation": "1. Hervir el arroz integral 30 minutos.\n2. Cocinar el brócoli al vapor.\n3. Cocinar la merluza a la plancha y servir con limón y perejil picado.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "1 filet",
+          "food": {
+           "name": "Merluza"
+          }
+         },
+         {
+          "quantityDescription": "1/2 taza",
+          "food": {
+           "name": "Arroz integral"
+          }
+         },
+         {
+          "quantityDescription": "1 taza",
+          "food": {
+           "name": "Brócoli"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Limón"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharadita",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada, picado",
+          "food": {
+           "name": "Perejil"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Mandarina",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    },
+    {
+     "order": 2,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Ensalada tibia de quinoa, garbanzos y calabaza asada",
+        "name": "Ensalada tibia de quinoa, garbanzos y calabaza asada",
+        "preparation": "1. Asar el zapallo 25 minutos.\n2. Hervir la quinoa.\n3. Mezclar con los garbanzos y la rúcula, y condimentar con el aceite y el comino.",
+        "finalNote": "Rinde 2 porciones. Sin TACC, sin lácteos ni huevo.",
+        "ingredients": [
+         {
+          "quantityDescription": "1/2 taza",
+          "food": {
+           "name": "Quinoa"
+          }
+         },
+         {
+          "quantityDescription": "1/2 taza cocidos",
+          "food": {
+           "name": "Garbanzos"
+          }
+         },
+         {
+          "quantityDescription": "1 taza en cubos",
+          "food": {
+           "name": "Zapallo"
+          }
+         },
+         {
+          "quantityDescription": "1 puñado",
+          "food": {
+           "name": "Rúcula"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         },
+         {
+          "quantityDescription": "Una pizca",
+          "food": {
+           "name": "Comino"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Manzana",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    },
+    {
+     "order": 3,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Tofu salteado con vegetales y arroz integral",
+        "name": "Tofu salteado con vegetales y arroz integral",
+        "preparation": "1. Hervir el arroz integral 30 minutos.\n2. Dorar el tofu con el pimentón y saltear las verduras.\n3. Servir el salteado sobre el arroz.",
+        "finalNote": "Rinde 2 porciones. Sin lácteos ni huevo.",
+        "ingredients": [
+         {
+          "quantityDescription": "1 taza en cubos",
+          "food": {
+           "name": "Tofu"
+          }
+         },
+         {
+          "quantityDescription": "1 taza",
+          "food": {
+           "name": "Brócoli"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Morrón"
+          }
+         },
+         {
+          "quantityDescription": "1 rama",
+          "food": {
+           "name": "Cebolla de verdeo"
+          }
+         },
+         {
+          "quantityDescription": "1/2 taza",
+          "food": {
+           "name": "Arroz integral"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada",
+          "food": {
+           "name": "Aceite de girasol"
+          }
+         },
+         {
+          "quantityDescription": "Una pizca",
+          "food": {
+           "name": "Pimentón"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Naranja",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    },
+    {
+     "order": 4,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Ensalada de porotos alubia con atún y tomate",
+        "name": "Ensalada de porotos alubia con atún y tomate",
+        "preparation": "1. Escurrir los porotos y el atún.\n2. Cortar el tomate, la cebolla y el perejil.\n3. Mezclar, condimentar y servir con las galletitas.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "1 taza en conserva",
+          "food": {
+           "name": "Porotos alubia"
+          }
+         },
+         {
+          "quantityDescription": "1/2 lata",
+          "food": {
+           "name": "Atún al natural"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Tomate"
+          }
+         },
+         {
+          "quantityDescription": "1/4 unidad",
+          "food": {
+           "name": "Cebolla"
+          }
+         },
+         {
+          "quantityDescription": "4 unidades",
+          "food": {
+           "name": "Galletitas de agua"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada, picado",
+          "food": {
+           "name": "Perejil"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Pera",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "mealType": "afternoon_snack",
+   "instructions": null,
+   "options": [
+    {
+     "order": 1,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Panqueques de avena y banana",
+        "name": "Panqueques de avena y banana",
+        "preparation": "1. Pisar la banana y mezclarla con el huevo y la avena.\n2. Calentar una sartén con unas gotas del aceite.\n3. Cocinar cucharadas de la mezcla unos 2 minutos por lado.",
+        "finalNote": "Rinde 1 porción (4 panqueques chicos).",
+        "ingredients": [
+         {
+          "quantityDescription": "1 unidad madura",
+          "food": {
+           "name": "Banana"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Huevo"
+          }
+         },
+         {
+          "quantityDescription": "3 cucharadas",
+          "food": {
+           "name": "Avena arrollada"
+          }
+         },
+         {
+          "quantityDescription": "Unas gotas",
+          "food": {
+           "name": "Aceite de girasol"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "order": 2,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Pan de salvado con huevo revuelto y tomate",
+        "name": "Pan de salvado con huevo revuelto y tomate",
+        "preparation": "1. Batir el huevo y cocinarlo revuelto en una sartén con el aceite.\n2. Servir sobre el pan con el tomate en rodajas.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "2 rodajas",
+          "food": {
+           "name": "Pan de salvado"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Huevo"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Tomate"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharadita",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "order": 3,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Yogur descremado con copos de maíz y mango",
+        "name": "Yogur descremado con copos de maíz y mango",
+        "preparation": "1. Servir el yogur con el mango en cubos.\n2. Agregar los copos al momento de comer.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "1 pote",
+          "food": {
+           "name": "Yogur descremado"
+          }
+         },
+         {
+          "quantityDescription": "1/2 taza",
+          "food": {
+           "name": "Copos de maíz sin TACC"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Mango"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "order": 4,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Galletitas sin TACC con queso untable y kiwi",
+        "name": "Galletitas sin TACC con queso untable y kiwi",
+        "preparation": "1. Untar las galletitas con el queso.\n2. Acompañar con el kiwi pelado y cortado.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "4 unidades",
+          "food": {
+           "name": "Galletitas sin TACC"
+          }
+         },
+         {
+          "quantityDescription": "2 cucharadas",
+          "food": {
+           "name": "Queso untable descremado"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Kiwi"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "mealType": "dinner",
+   "instructions": null,
+   "options": [
+    {
+     "order": 1,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Hamburguesas de lentejas con pan integral y ensalada",
+        "name": "Hamburguesas de lentejas con pan integral y ensalada",
+        "preparation": "1. Procesar las lentejas con la cebolla, la zanahoria rallada, la avena y el comino.\n2. Formar las hamburguesas y cocinarlas en una sartén aceitada.\n3. Servir con el pan y la lechuga.",
+        "finalNote": "Rinde 4 hamburguesas. Sin huevo ni lácteos.",
+        "ingredients": [
+         {
+          "quantityDescription": "1 taza cocidas",
+          "food": {
+           "name": "Lentejas"
+          }
+         },
+         {
+          "quantityDescription": "3 cucharadas",
+          "food": {
+           "name": "Avena arrollada"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Cebolla"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Zanahoria"
+          }
+         },
+         {
+          "quantityDescription": "2 rodajas",
+          "food": {
+           "name": "Pan integral"
+          }
+         },
+         {
+          "quantityDescription": "A gusto",
+          "food": {
+           "name": "Lechuga"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharadita",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         },
+         {
+          "quantityDescription": "Una pizca",
+          "food": {
+           "name": "Comino"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Melón",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    },
+    {
+     "order": 2,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Pollo al limón con arroz integral y chauchas",
+        "name": "Pollo al limón con arroz integral y chauchas",
+        "preparation": "1. Hervir el arroz integral 30 minutos.\n2. Cocinar el pollo con el jugo de limón en una sartén.\n3. Hervir las chauchas y servir todo junto con el perejil picado.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Pechuga de pollo"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Limón"
+          }
+         },
+         {
+          "quantityDescription": "1/2 taza",
+          "food": {
+           "name": "Arroz integral"
+          }
+         },
+         {
+          "quantityDescription": "1 taza",
+          "food": {
+           "name": "Chauchas"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada, picado",
+          "food": {
+           "name": "Perejil"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Frutilla",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    },
+    {
+     "order": 3,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Ensalada de tofu, repollo colorado y choclo",
+        "name": "Ensalada de tofu, repollo colorado y choclo",
+        "preparation": "1. Cortar el repollo y rallar la zanahoria.\n2. Agregar el tofu en cubos y el choclo.\n3. Condimentar con limón, aceite, sésamo y pimienta.",
+        "finalNote": "Rinde 1 porción. Sin lácteos ni huevo.",
+        "ingredients": [
+         {
+          "quantityDescription": "1/2 taza en cubos",
+          "food": {
+           "name": "Tofu"
+          }
+         },
+         {
+          "quantityDescription": "1 taza en tiras",
+          "food": {
+           "name": "Repollo colorado"
+          }
+         },
+         {
+          "quantityDescription": "1/2 taza en lata",
+          "food": {
+           "name": "Choclo"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Zanahoria"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharadita",
+          "food": {
+           "name": "Semillas de sésamo"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Limón"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         },
+         {
+          "quantityDescription": "A gusto",
+          "food": {
+           "name": "Pimienta"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Ciruela",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    },
+    {
+     "order": 4,
+     "description": null,
+     "items": [
+      {
+       "foodName": null,
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": {
+        "id": "Merluza al horno con papa y zapallo",
+        "name": "Merluza al horno con papa y zapallo",
+        "preparation": "1. Cortar la papa y el zapallo en cubos y hornearlos con la mitad del aceite durante 20 minutos.\n2. Agregar el filet y rociarlo con el jugo del limón y el resto del aceite.\n3. Hornear 15 minutos más, hasta que el pescado se separe en láminas, y espolvorear el perejil.",
+        "finalNote": "Rinde 1 porción.",
+        "ingredients": [
+         {
+          "quantityDescription": "1 filet",
+          "food": {
+           "name": "Merluza"
+          }
+         },
+         {
+          "quantityDescription": "1 unidad",
+          "food": {
+           "name": "Papa"
+          }
+         },
+         {
+          "quantityDescription": "1 taza en cubos",
+          "food": {
+           "name": "Zapallo"
+          }
+         },
+         {
+          "quantityDescription": "1/2 unidad",
+          "food": {
+           "name": "Limón"
+          }
+         },
+         {
+          "quantityDescription": "1 cucharada",
+          "food": {
+           "name": "Aceite de oliva"
+          }
+         },
+         {
+          "quantityDescription": "A gusto",
+          "food": {
+           "name": "Perejil"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "foodName": "Mandarina",
+       "foodGroupName": null,
+       "originalText": null,
+       "recipe": null
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

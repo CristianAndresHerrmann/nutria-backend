@@ -42,8 +42,11 @@ jobs:
           --health-timeout 3s
           --health-retries 15
 
+    # `nutria` es el administrador del Postgres efímero: solo corre el script de
+    # roles y bases. Migraciones, seed e integración usan el rol del backend, sin
+    # superusuario, igual que en local y en staging (DA-57).
     env:
-      DATABASE_URL: postgresql://nutria:nutria_ci@localhost:5432/nutria
+      DATABASE_URL: postgresql://nutria_app:nutria_app_ci@localhost:5432/nutria
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +66,20 @@ jobs:
 
       - name: Generar cliente de Prisma
         run: npx prisma generate
+
+      # El mismo script que `postgres-setup` en el compose: crea el rol del backend
+      # (dueño de la base) y la base del corpus con sus roles. Sobre la base vacía,
+      # antes de migrar.
+      - name: Roles y bases
+        run: >-
+          docker run --rm --network host -e PGPASSWORD=nutria_ci
+          -e PGOPTIONS="-c client_min_messages=warning"
+          -v "$PWD/postgres:/postgres:ro" pgvector/pgvector:pg16
+          psql --no-psqlrc --quiet -h localhost -U nutria -d nutria
+          -v db_operativa=nutria
+          -v backend_user=nutria_app -v backend_password=nutria_app_ci
+          -v rag_password=nutria_rag_ci -v rag_lectura_password=nutria_rag_lectura_ci
+          -f /postgres/bases-y-roles.sql
 
       # Sobre la base vacía: verifica que las migraciones aplican desde cero.
       - name: Aplicar migraciones

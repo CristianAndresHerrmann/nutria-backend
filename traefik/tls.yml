@@ -1,0 +1,7 @@
+# Certificado del stack local. Lo genera `npm run certs` desde `nutria/` (mkcert) y
+# no se versiona. Si falta, Traefik responde con uno propio y el navegador avisa.
+# Staging no lee este archivo: usa Let's Encrypt.
+tls:
+  certificates:
+    - certFile: /etc/traefik/local/certs/local.pem
+      keyFile: /etc/traefik/local/certs/local-key.pem

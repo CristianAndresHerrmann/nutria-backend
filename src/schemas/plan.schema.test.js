@@ -107,6 +107,7 @@ describe('plan.schema — updatePlanSchema', () => {
 
   it('acepta un borrador parcial y guarda como null los textos omitidos o vacíos', () => {
     const result = updatePlanSchema.safeParse({
+      citationIds: [],
       introduction: '  Hola  ',
       objectives: '',
       meals: [
@@ -126,8 +127,9 @@ describe('plan.schema — updatePlanSchema', () => {
   });
 
   it('valida cada ítem con optionItemSchema', () => {
-    const ok = updatePlanSchema.safeParse({ meals: [{ mealType: 'lunch', options: [{ items: [ITEM] }] }] });
+    const ok = updatePlanSchema.safeParse({ citationIds: [], meals: [{ mealType: 'lunch', options: [{ items: [ITEM] }] }] });
     const copy = updatePlanSchema.safeParse({
+      citationIds: [],
       meals: [{ mealType: 'lunch', options: [{ items: [{ ...ITEM, foodName: 'Inventado' }] }] }],
     });
 
@@ -135,12 +137,25 @@ describe('plan.schema — updatePlanSchema', () => {
     expect(copy.success).toBe(false);
   });
 
-  it('exige meals', () => {
-    expect(issuesByField(updatePlanSchema.safeParse({}))).toEqual({ meals: 'Este campo es obligatorio' });
+  it('exige meals y citationIds', () => {
+    expect(issuesByField(updatePlanSchema.safeParse({}))).toEqual({
+      meals: 'Este campo es obligatorio',
+      citationIds: 'Este campo es obligatorio',
+    });
+  });
+
+  // T50: las citas que se conservan. Que sean del plan lo controla el servicio.
+  it.each([
+    ['un id que no es UUID', ['no-uuid'], 'La cita no es válida'],
+    ['citas repetidas', [FOOD_ID, FOOD_ID], 'Hay citas repetidas'],
+    ['más de 20 citas', Array.from({ length: 21 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`), 'El plan no puede tener más de 20 citas'],
+  ])('rechaza %s en citationIds', (_, citationIds, message) => {
+    expect(issuesByField(updatePlanSchema.safeParse({ meals: [], citationIds }))).toEqual({ citationIds: message });
   });
 
   it('rechaza una comida repetida', () => {
     const result = updatePlanSchema.safeParse({
+      citationIds: [],
       meals: [
         { mealType: 'lunch', options: [] },
         { mealType: 'lunch', options: [] },
@@ -151,14 +166,14 @@ describe('plan.schema — updatePlanSchema', () => {
   });
 
   it('rechaza un texto que supera el tope', () => {
-    const result = updatePlanSchema.safeParse({ introduction: 'x'.repeat(10001), meals: [] });
+    const result = updatePlanSchema.safeParse({ introduction: 'x'.repeat(10001), meals: [], citationIds: [] });
 
     expect(result.success).toBe(false);
   });
 
   it('no admite campos que arma el servidor (nutricionista, estado, hallazgos)', () => {
     for (const extra of [{ nutritionistId: FOOD_ID }, { status: 'draft' }, { findings: [] }]) {
-      expect(updatePlanSchema.safeParse({ meals: [], ...extra }).success).toBe(false);
+      expect(updatePlanSchema.safeParse({ meals: [], citationIds: [], ...extra }).success).toBe(false);
     }
   });
 });

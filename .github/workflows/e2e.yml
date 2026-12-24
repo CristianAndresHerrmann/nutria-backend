@@ -1,0 +1,21 @@
+# Pruebas de extremo a extremo (T75). Las pruebas y el workflow viven en el repo raíz
+# (nutria-local-environment): acá solo se llaman. Este repo se prueba con el commit
+# del PR; los otros, con la rama del mismo nombre si existe, o `development`.
+#
+# Va aparte de ci.yml porque cd-staging.yml reutiliza ese archivo, y el despliegue no
+# espera al E2E.
+name: E2E
+
+on:
+  pull_request:
+    branches: [development, staging, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    # Del mismo dueño y sin secrets: sigue a `master`, no a un SHA fijo, para que una
+    # prueba nueva rija en todos los repos sin tocar este archivo.
+    uses: CristianAndresHerrmann/nutria-local-environment/.github/workflows/e2e.yml@master

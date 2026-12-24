@@ -73,10 +73,11 @@ function createRecipeRepository({ prisma: client }) {
 
   // Siempre privada: el dueño es obligatorio. La receta, sus ingredientes y sus
   // tipos se crean juntos: si falla uno, no queda ninguno. El origen
-  // (professional) lo pone la base.
-  function create(nutritionistId, data, ingredients, mealTypes) {
+  // (professional) lo pone la base, salvo en una receta generada con IA (T69), que
+  // se crea dentro de la transacción de su generación (db).
+  function create(nutritionistId, data, ingredients, mealTypes, db = client) {
     assertNutritionistId(nutritionistId);
-    return client.recipe.create({
+    return db.recipe.create({
       data: {
         ...data,
         nutritionistId,

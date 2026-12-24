@@ -91,7 +91,7 @@ describe('cuerpos OpenAPI derivados de Zod (AUD-005)', () => {
     const meal = requestSchemas.PlanInput.properties.meals.items;
     const option = meal.properties.options.items;
     const item = option.properties.items.items;
-    expect(requestSchemas.PlanInput.required).toEqual(['meals']);
+    expect(requestSchemas.PlanInput.required).toEqual(['meals', 'citationIds']);
     expect(meal.required).toEqual(['mealType', 'options']);
     expect(option.required).toEqual(['items']);
     expect(option.properties.items.maxItems).toBe(15);

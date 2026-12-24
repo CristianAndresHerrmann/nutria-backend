@@ -1,4 +1,4 @@
-const { serializePlan } = require('./plan.serializer');
+const { serializePlan, serializePlanTrace } = require('./plan.serializer');
 
 describe('plan.serializer', () => {
   it('no expone el nutricionista y deja el resumen de la última generación en generation', () => {
@@ -6,7 +6,25 @@ describe('plan.serializer', () => {
 
     const result = serializePlan({ id: 'plan-1', nutritionistId: 'nutri-1', meals: [], findings: [], aiGenerations: [generation] });
 
-    expect(result).toEqual({ id: 'plan-1', meals: [], findings: [], generation });
+    expect(result).toEqual({ id: 'plan-1', meals: [], findings: [], citations: [], generation });
+  });
+
+  it('las citas vigentes viajan con el nombre del texto del plan al que corresponden (T50)', () => {
+    const citation = { id: 'c-1', title: 'Guía', organization: 'Org', year: 2020, page: 3, sentences: ['Oración.'] };
+
+    const { citations } = serializePlan({
+      id: 'plan-1',
+      aiGenerations: [],
+      citations: [
+        { ...citation, field: 'situational_diagnosis' },
+        { ...citation, id: 'c-2', field: 'contextual_recommendations' },
+      ],
+    });
+
+    expect(citations).toEqual([
+      { ...citation, field: 'situationalDiagnosis' },
+      { ...citation, id: 'c-2', field: 'contextualRecommendations' },
+    ]);
   });
 
   it('un plan sin generación tiene generation null', () => {
@@ -64,6 +82,19 @@ describe('plan.serializer — orden de los hallazgos', () => {
     ]);
   });
 
+  it('un hallazgo de la comida va al final de su comida (R-09)', () => {
+    const meals = PLAN.meals.map((meal) => ({ ...meal, id: `comida-${meal.mealType}` }));
+    const findings = [
+      finding('merienda-item', 'unrecognized_item', 'm1-i1'),
+      { id: 'desayuno-pocas', type: 'few_options', mealId: 'comida-breakfast', optionId: null, optionItemId: null, message: 'Desayuno' },
+      finding('desayuno-2-composicion', 'composition', 'd2'),
+    ];
+
+    const { findings: sorted } = serializePlan({ ...PLAN, meals, findings });
+
+    expect(sorted.map(({ id }) => id)).toEqual(['desayuno-2-composicion', 'desayuno-pocas', 'merienda-item']);
+  });
+
   it('dos hallazgos del mismo ítem y tipo se ordenan por mensaje, y uno que no se ubica va al final', () => {
     const findings = [
       finding('huerfano', 'direct_condition', 'no-existe'),
@@ -74,5 +105,38 @@ describe('plan.serializer — orden de los hallazgos', () => {
     const { findings: sorted } = serializePlan({ ...PLAN, findings });
 
     expect(sorted.map(({ id }) => id)).toEqual(['a', 'b', 'huerfano']);
+  });
+});
+
+describe('plan.serializer — traza del plan (T72)', () => {
+  it('deja la generación y el registro con la proporción de ítems modificados', () => {
+    const generation = { id: 'gen-1', provider: 'fake', rawResponse: '{}' };
+    const modification = { baseline: 'ai_generation', baselineItemCount: 8, removedItemCount: 1, replacedItemCount: 1 };
+
+    expect(serializePlanTrace({ id: 'plan-1', status: 'approved', aiGenerations: [generation], modification })).toEqual({
+      planId: 'plan-1',
+      status: 'approved',
+      generation,
+      modification: { ...modification, modifiedItemRatio: 0.25 },
+    });
+  });
+
+  it('una copia en borrador no tiene generación ni registro', () => {
+    expect(serializePlanTrace({ id: 'plan-2', status: 'draft', aiGenerations: [], modification: null })).toEqual({
+      planId: 'plan-2',
+      status: 'draft',
+      generation: null,
+      modification: null,
+    });
+  });
+
+  it('un registro sin línea base tiene la proporción en null', () => {
+    const { modification } = serializePlanTrace({
+      id: 'plan-1',
+      status: 'approved',
+      aiGenerations: [],
+      modification: { baseline: 'unavailable', baselineItemCount: null },
+    });
+    expect(modification.modifiedItemRatio).toBeNull();
   });
 });
