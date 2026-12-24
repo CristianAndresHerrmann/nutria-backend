@@ -2,10 +2,13 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y [Semantic Versioning](https://semver.org/lang/es/).
 
-## Unreleased
+## [0.0.4] - 2026-12-24
+
+Incremento 4 (ver `docs/cierre-incremento-4.md` en el repo raíz).
 
 ### Added
 
+- **El CD a staging falla si el RAG no está disponible** (T78; DA-55). Step "RAG disponible" de `cd-staging.yml`: lee `ia.rag` de `/health/ia` y falla si no viene informado, si está deshabilitado, si no responden la base del corpus o el modelo de embeddings, o si no hay fragmentos. El README suma la carga del corpus en la VM y qué reemplaza el seed.
 - **Avisos de variedad del plan** (T84; R-07 a R-09, DA-72; RF-34, RF-44, RF-46). Migración `agrega_hallazgos_de_variedad_del_plan`. Son advertencias: no impiden aprobar.
   - `repeated_recipe` (ítem): la receta ya está en otra opción del plan, de la misma comida o de otra.
   - `identical_option` (opción): los mismos ítems que otra opción, sin importar el orden ni la descripción. No evalúa opciones con recetas, que ya avisa el anterior.
