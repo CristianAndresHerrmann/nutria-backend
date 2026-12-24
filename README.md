@@ -307,6 +307,8 @@ Un push a `staging` en cualquiera de los tres repos dispara su `cd-staging.yml`
    levanta todo el stack, porque el compose y Traefik viven en este repo. Un lock
    evita dos despliegues a la vez.
 3. Smoke test por HTTPS: `/health` y `/health/ia` del backend, la página del frontend.
+   Los CD del backend y de la IA fallan además si corre el proveedor simulado o si el RAG
+   no está disponible.
 
 Las migraciones las aplica el `CMD` de la imagen al arrancar, igual que en local.
 
@@ -369,13 +371,36 @@ compose corta con "definir … en .env" y el despliegue falla sin tocar lo que c
 primer pase necesita un orden entre los repos: ver
 `nutria/docs/despliegue-a-staging-incremento-4.md`.
 
+### Cargar el corpus del RAG
+
+La base `nutria_rag` la crea cada despliegue, pero vacía: los documentos se cargan a mano,
+una vez por versión del corpus. No están en git ni en la imagen. Se copia solo el corpus
+procesado, no los PDF.
+
+1. En la máquina que tiene `datos-rag/`, desde `nutria/` (`<vm>` es el acceso SSH
+   personal; la clave de despliegue no sirve):
+   ```bash
+   ssh <vm> 'mkdir -p ~/nutria/datos-rag/corpus-v4'
+   scp -r datos-rag/corpus-v4/procesado <vm>:nutria/datos-rag/corpus-v4/
+   ```
+2. En la VM, con la versión de `nutria-ia` que usa ese corpus ya desplegada:
+   ```bash
+   dcs run --build --rm -v ~/nutria/datos-rag:/datos-rag:ro ia-rag python -m app.rag.ingesta
+   ```
+   Verifica el SHA-256 de cada archivo y reemplaza la versión anterior en una transacción.
+   Repetirla deja el mismo resultado.
+3. Comprobar: `curl -s https://api.<APP_HOST>/health/ia` informa en `ia.rag` la versión y
+   la cantidad de fragmentos.
+
+Los despliegues siguientes conservan la base: no hay que repetirlo.
+
 ### Operación
 
 | Para | En la VM |
 |---|---|
 | Ver el estado | `dcs ps` |
 | Ver logs | `dcs logs -f backend` (o `frontend`, `ia`, `proxy`) |
-| Recargar el seed | `dcs run --rm backend npm run seed`. También después de desplegar un cambio en catálogos, reglas, recetas comunes o casos clínicos: el despliegue migra, pero no corre el seed |
+| Recargar el seed | `dcs run --rm backend npm run seed`. También después de desplegar un cambio en catálogos, reglas, recetas comunes o casos clínicos: el despliegue migra, pero no corre el seed. **Borra y recrea** los pacientes (con sus planes) y las recetas de sus dos cuentas, y deja el catálogo, las reglas y las recomendaciones comunes como en el seed: respaldar antes si alguien cargó algo ahí. Las cuentas creadas desde el panel no se tocan |
 | Ver qué proveedor de IA está configurado | `curl -s https://api.<dominio>/health/ia`: `ia.provider` y `ia.model`. No llama al proveedor. `fake` significa que falta `AI_PROVIDER` en `nutria-ia/.env` |
 | Confirmar qué proveedor de IA generó | `dcs exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select provider, model, result, duration_ms from ai_generation order by generated_at desc limit 3"'`. `fake` significa que falta `AI_PROVIDER` en `nutria-ia/.env` |
 | Respaldar la base antes de un despliegue con migraciones | `dcs exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > ~/backups/nutria-$(date +%F).dump` |
