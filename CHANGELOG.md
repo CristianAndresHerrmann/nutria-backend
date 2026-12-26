@@ -8,6 +8,15 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 
 - **Origen de cada alimento** (T105; RNF-04). `GET /foods`, `GET /foods/:id` y `POST /foods` suman `own`: `true` si es privado del nutricionista autenticado, `false` si es común. El dueño sigue sin viajar.
 
+### Changed
+
+- **Las recetas del seed son comunes a todas las cuentas** (T90; DA-73, modifica DA-34; RF-27, RF-28, RNF-05). Sin migración ni cambios de API. **Requiere correr el seed** después de desplegar.
+  - Las 45 privadas de `nutricionista@nutria.com` pasan a `COMMON_RECIPES`: 124 comunes para toda cuenta. Esa cuenta conserva las mismas 130.
+  - *Galletas de arroz integral* pasa al catálogo común (234 alimentos). En una base ya cargada, el seed borra el privado de sus cuentas, así no queda repetido. El evaluador de pautas deja de tratarlo como una excepción.
+  - Siguen privadas las 5 recetas de control, el ejemplo suelto de cada cuenta del seed y el Kéfir.
+  - En `measure-generation`, la cantidad de recetas propias deja de ser comparable con las corridas anteriores.
+  - Pruebas: las 45 pasan por los controles de las comunes. Contra Postgres, el seed sobre una base anterior al cambio no deja recetas ni alimentos repetidos, y una cuenta nueva recibe las 124 y ninguna de control, en el selector y en la generación.
+
 ### Fixed
 
 - **La búsqueda de alimentos no distingue tildes** (T105; RNF-04). "mani" encuentra "Maní" en `GET /foods` y `GET /admin/foods`. La ñ se compara como n. Sin migración: el servicio compara los nombres (`src/utils/searchText.js`).
