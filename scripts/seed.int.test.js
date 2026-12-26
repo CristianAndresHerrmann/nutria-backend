@@ -1,11 +1,19 @@
 const { execFileSync } = require('node:child_process');
-const { prisma } = require('../src/test/integration');
+const { prisma, createTenant } = require('../src/test/integration');
 const { CLINICAL_CASES } = require('./seed-data/clinical-cases');
 const { CLINICAL_RULES } = require('./seed-data/clinical-rules');
 const { RECOMMENDATIONS } = require('./seed-data/catalogs');
 const { COMMON_RECIPES } = require('./seed-data/recipes');
-const { PRIVATE_RECIPES, CONTROL_RECIPES } = require('./seed-data/private-recipes');
+const { PRIVATE_FOODS, CONTROL_RECIPES } = require('./seed-data/private-recipes');
 const recipes = require('../src/repositories/recipe.repository');
+const foods = require('../src/repositories/food.repository');
+const recipeService = require('../src/services/recipe.service');
+const planValidationService = require('../src/services/planValidation.service');
+
+// Pasó de privado de la cuenta 1 a común en T90, con las recetas que lo usan.
+const PROMOTED_FOOD = 'Galletas de arroz integral';
+// El ejemplo suelto de la cuenta 1 (seed.js).
+const OWN_EXAMPLE = 'Ensalada de arroz y atún';
 
 // La prueba corre el seed completo dos veces (unos 13 s en total): necesita más que
 // el testTimeout de 15 s de la suite.
@@ -40,6 +48,13 @@ it('el seed corre sin JWT_SECRET, revoca las sesiones de sus cuentas al volver a
     data: { pathologyId: diabetes.id, title: 'Recomendación ficticia de la prueba', text: 'Texto ficticio.' },
   });
 
+  // Una base cargada antes de T90: el alimento y sus recetas son privados de la cuenta 1.
+  const { id: firstId } = await prisma.nutritionist.findUniqueOrThrow({ where: { email: 'nutricionista@nutria.com' } });
+  const usesPromotedFood = { ingredients: { some: { food: { name: PROMOTED_FOOD } } } };
+  const { count: madePrivate } = await prisma.recipe.updateMany({ where: usesPromotedFood, data: { nutritionistId: firstId } });
+  expect(madePrivate).toBe(2);
+  await prisma.food.updateMany({ where: { name: PROMOTED_FOOD }, data: { nutritionistId: firstId, createdById: firstId } });
+
   execFileSync(process.execPath, ['scripts/seed.js'], { env: seedEnv, stdio: 'pipe', timeout: SEED_TIMEOUT_MS });
 
   const updated = await prisma.nutritionist.findMany({ orderBy: { id: 'asc' } });
@@ -72,11 +87,27 @@ it('el seed corre sin JWT_SECRET, revoca las sesiones de sus cuentas al volver a
   // Las comunes no se duplican al repetir el seed, y las propias de la primera
   // cuenta no llegan a la segunda (RNF-05).
   expect(await prisma.recipe.count({ where: { nutritionistId: null } })).toBe(COMMON_RECIPES.length);
-  const first = await prisma.nutritionist.findUniqueOrThrow({ where: { email: 'nutricionista@nutria.com' } });
   const second = await prisma.nutritionist.findUniqueOrThrow({ where: { email: 'nutricionista2@nutria.com' } });
-  const ownNames = [...PRIVATE_RECIPES, ...CONTROL_RECIPES].map(({ name }) => name);
-  const visibleNames = async ({ id }) => (await recipes.findVisible(id, { includeUnavailable: true })).map(({ name }) => name);
+  const commonNames = COMMON_RECIPES.map(({ name }) => name).sort();
+  const ownNames = [OWN_EXAMPLE, ...CONTROL_RECIPES.map(({ name }) => name)];
+  const sortedNames = (rows) => rows.map(({ name }) => name).sort();
+  const visibleNames = async (id) => sortedNames(await recipes.findVisible(id, { includeUnavailable: true }));
 
-  expect(await visibleNames(first)).toEqual(expect.arrayContaining(ownNames));
-  expect((await visibleNames(second)).filter((name) => ownNames.includes(name))).toEqual([]);
+  expect(await visibleNames(firstId)).toEqual([...commonNames, ...ownNames].sort());
+  expect((await visibleNames(second.id)).filter((name) => ownNames.includes(name))).toEqual([]);
+
+  // T90: el alimento que pasó a común no queda repetido, y el privado de ejemplo sigue.
+  const firstFoods = await foods.findAllVisible(firstId);
+  expect(firstFoods.filter(({ name }) => name === PROMOTED_FOOD)).toEqual([expect.objectContaining({ nutritionistId: null })]);
+  expect(new Set(firstFoods.map(({ name }) => name)).size).toBe(firstFoods.length);
+  expect(firstFoods.filter(({ nutritionistId }) => nutritionistId === firstId).map(({ name }) => name)).toEqual(
+    PRIVATE_FOODS.map(({ name }) => name),
+  );
+
+  // Una cuenta nueva (T90): las mismas comunes y ninguna de control, en el selector del
+  // plan y en lo que recibe la generación.
+  const { nutritionist, patient } = await createTenant('cuenta-nueva');
+  expect(sortedNames(await recipeService.list(nutritionist.id, { patientId: patient.id }))).toEqual(commonNames);
+  const { catalog } = await planValidationService.loadInputs(patient.id, nutritionist.id);
+  expect(sortedNames(catalog.recipes)).toEqual(commonNames);
 }, TEST_TIMEOUT_MS);

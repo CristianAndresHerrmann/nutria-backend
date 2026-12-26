@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const { FOOD_GROUPS, FOODS, PATHOLOGIES, RECOMMENDATIONS, RECOMMENDATION_TEXT } = require('./seed-data/catalogs');
 const { COMMON_RECIPES } = require('./seed-data/recipes');
-const { PRIVATE_FOODS, PRIVATE_RECIPES, CONTROL_RECIPES } = require('./seed-data/private-recipes');
+const { PRIVATE_FOODS, CONTROL_RECIPES } = require('./seed-data/private-recipes');
 const { CLINICAL_CASES } = require('./seed-data/clinical-cases');
 const { CLINICAL_RULES } = require('./seed-data/clinical-rules');
 // El mismo cliente que usa el servicio de recetas, para no abrir dos conexiones.
@@ -61,7 +61,6 @@ const SEED_DATA = [
       },
       // Solo las ve esta cuenta: permiten verificar que nutricionista2@nutria.com no
       // las recibe, ni en el selector ni en la generación (RNF-05).
-      ...PRIVATE_RECIPES,
       ...CONTROL_RECIPES,
     ],
     patients: [
@@ -489,6 +488,14 @@ async function seedPatient(nutritionistId, patient, catalog) {
   });
 }
 
+// Un privado de una cuenta del seed que pasó al catálogo común (T90): la cuenta lo vería
+// dos veces en las bases ya cargadas. Se borra al final, cuando nada lo referencia: los
+// pacientes (con sus condiciones y planes) y las recetas de la cuenta se acaban de
+// reemplazar. Si algo quedara, la FK Restrict corta el seed.
+async function removeFoodsNowCommon(nutritionistId) {
+  await prisma.food.deleteMany({ where: { nutritionistId, name: { in: FOODS.map(({ name }) => name) } } });
+}
+
 // Las recetas básicas comunes (T30) entran por el servicio, que rechaza un
 // ingrediente que no sea común, y se ponen al día por nombre. No se borran: a
 // diferencia de las privadas del seed, un plan de cualquier nutricionista puede
@@ -503,7 +510,7 @@ async function seedCommonRecipes(catalog) {
       })),
     });
   }
-  console.log(`Seed: ${COMMON_RECIPES.length} recetas básicas comunes.`);
+  console.log(`Seed: ${COMMON_RECIPES.length} recetas comunes.`);
 }
 
 // Solo las privadas del nutricionista: el where por dueño no toca las comunes.
@@ -553,6 +560,7 @@ async function main() {
     // Los alimentos propios antes que las recetas, que pueden usarlos (T51).
     const ownFoodIds = await seedPrivateFoods(nutritionist.id, privateFoods, catalog);
     await seedRecipes(nutritionist.id, recipes, { ...catalog, foodIds: { ...catalog.foodIds, ...ownFoodIds } });
+    await removeFoodsNowCommon(nutritionist.id);
     await seedPrivateRecommendations(nutritionist.id, privateRecommendations, catalog);
 
     console.log(
