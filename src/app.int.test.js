@@ -543,6 +543,58 @@ describe('Curación del catálogo por el administrador — API real + Postgres (
   });
 });
 
+describe('Alimentos sin distinguir tildes y origen — API real + Postgres (T105)', () => {
+  const newFood = (name) => ({ name, foodGroupId: catalog.group.id, categories: ['protein'] });
+  const search = async (term, nutritionist) => {
+    const { status, body } = await request(`/foods?search=${encodeURIComponent(term)}`, nutritionist);
+    expect(status).toBe(200);
+    return body;
+  };
+
+  beforeEach(async () => {
+    await prisma.food.create({ data: { name: 'Maní', foodGroupId: catalog.group.id } });
+    expect((await request('/foods', owner.nutritionist, 'POST', newFood('Pasta de maní ficticia'))).status).toBe(201);
+    expect((await request('/foods', other.nutritionist, 'POST', newFood('Maní ajeno ficticio'))).status).toBe(201);
+  });
+
+  it.each(['mani', 'maní', 'MANÍ'])('buscar "%s" trae el común y el propio, marcados, y nunca el privado de otro', async (term) => {
+    const own = await search(term, owner.nutritionist);
+
+    expect(own.map(({ name, own: isOwn }) => [name, isOwn])).toEqual([['Maní', false], ['Pasta de maní ficticia', true]]);
+    own.forEach((food) => {
+      expect(food).not.toHaveProperty('nutritionistId');
+      expect(food).not.toHaveProperty('createdById');
+    });
+    expect((await search(term, other.nutritionist)).map(({ name }) => name)).toEqual(['Maní', 'Maní ajeno ficticio']);
+  });
+
+  it('un alta que solo cambia en las tildes da 409 y no escribe; el nombre de un privado ajeno está libre', async () => {
+    const before = await snapshotDatabase();
+
+    for (const name of ['Mani', 'Pasta de mani ficticia']) {
+      const response = await request('/foods', owner.nutritionist, 'POST', newFood(name));
+      expect(response.status).toBe(409);
+      expect(response.body.error.details.fields.name).toBe('Ya existe un alimento con ese nombre');
+    }
+    expect(await snapshotDatabase()).toEqual(before);
+
+    const free = await request('/foods', owner.nutritionist, 'POST', newFood('Mani ajeno ficticio'));
+    expect(free.status).toBe(201);
+    expect(free.body.own).toBe(true);
+  });
+
+  it('el administrador busca sin tildes entre los comunes y los privados de todos, y no puede dar de alta un repetido', async () => {
+    const admin = await prisma.nutritionist.create({
+      data: { name: 'Administrador ficticio', email: 'admin@example.test', passwordHash: 'unused', role: 'admin' },
+    });
+
+    const found = await request('/admin/foods?search=mani', admin);
+    expect(found.body.map(({ name }) => name)).toEqual(['Maní', 'Maní ajeno ficticio', 'Pasta de maní ficticia']);
+    expect((await request('/admin/foods', admin, 'POST', newFood('Mani'))).status).toBe(409);
+    expect((await request('/admin/foods', admin, 'POST', newFood('Mani ajeno ficticio'))).status).toBe(409);
+  });
+});
+
 describe('Categorías de objetivo, estado fisiológico, equipamiento y minutos por día — API real + Postgres (T61, T62, T79)', () => {
   const structured = {
     goalCategories: ['gain_weight', 'improve_habits'],

@@ -372,13 +372,14 @@ describe('rutas de catálogos — autenticación y alimentos privados de punta a
     expect(spies.foodCreate).not.toHaveBeenCalled();
   });
 
-  it('la respuesta aplana las categorías y no expone el dueño', async () => {
+  it('la respuesta aplana las categorías, marca el propio y no expone el dueño', async () => {
     spyOnServices();
 
     const response = await request(`/foods/${ITEM_ID}`, { token: tokenFor('nutri-1') });
 
     expect(response.status).toBe(200);
     expect(response.json.categories).toEqual(['protein', 'healthy_fat']);
+    expect(response.json.own).toBe(true);
     expect(response.json).not.toHaveProperty('nutritionistId');
   });
 

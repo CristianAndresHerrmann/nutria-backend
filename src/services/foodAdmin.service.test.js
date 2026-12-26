@@ -15,11 +15,10 @@ const groupRepository = {
   },
 };
 
-// Repositorio fake en memoria con los mismos ámbitos que el real. Los nombres se
-// comparan sin mayúsculas, como el citext de la base.
+// Repositorio fake en memoria con los mismos ámbitos que el real. La comparación de
+// nombres es del servicio.
 function createFakeFoodRepository(initialFoods) {
   const store = initialFoods.map((food) => ({ active: true, nutritionistId: null, categories: ['protein'], ...food }));
-  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
   let nextId = 1;
 
   return {
@@ -34,10 +33,9 @@ function createFakeFoodRepository(initialFoods) {
     async findById(id) {
       return store.find((food) => food.id === id) || null;
     },
-    async findByName(name, { excludeId, ownerId, activePrivates = false }) {
+    async findNames({ excludeId, ownerId, activePrivates = false }) {
       return store.filter(
         (food) =>
-          sameName(food.name, name) &&
           food.id !== excludeId &&
           (food.nutritionistId === null ||
             (ownerId && food.nutritionistId === ownerId) ||
@@ -100,12 +98,12 @@ const edit = (food, changes) => ({
 describe('foodAdmin.service — listado', () => {
   it('sin filtro de grupo no carga grupos y conserva los filtros del administrador', async () => {
     const groups = { findAll: vi.fn() };
-    const foods = { findForAdmin: vi.fn(async () => ['resultado']) };
+    const foods = { findForAdmin: vi.fn(async () => [{ name: 'Leche' }, { name: 'Merluza' }]) };
     const service = createFoodAdminService({ foodRepository: foods, foodGroupRepository: groups });
 
-    expect(await service.list({ owner: 'common', search: 'leche' })).toEqual(['resultado']);
+    expect(await service.list({ owner: 'common', search: 'leche' })).toEqual([{ name: 'Leche' }]);
     expect(groups.findAll).not.toHaveBeenCalled();
-    expect(foods.findForAdmin).toHaveBeenCalledWith({ owner: 'common', search: 'leche', groupIds: undefined });
+    expect(foods.findForAdmin).toHaveBeenCalledWith({ owner: 'common', groupIds: undefined });
   });
 
   it('un grupo inexistente no consulta alimentos', async () => {
@@ -114,6 +112,14 @@ describe('foodAdmin.service — listado', () => {
 
     expect(await service.list({ groupId: 'no-existe' })).toEqual([]);
     expect(foods.findForAdmin).not.toHaveBeenCalled();
+  });
+
+  it('la búsqueda no distingue tildes y se combina con el dueño', async () => {
+    const { service } = buildService();
+    const ids = (foods) => foods.map((food) => food.id).sort();
+
+    expect(ids(await service.list({ search: 'kefir' }))).toEqual(['kefir-1', 'kefir-2']);
+    expect(ids(await service.list({ search: 'KÉFIR', owner: 'nutri-2' }))).toEqual(['kefir-2']);
   });
 
   it('trae comunes y privados de todos, incluidas las bajas', async () => {
@@ -176,6 +182,27 @@ describe('foodAdmin.service — edición', () => {
     expect(foodRepository.update).not.toHaveBeenCalled();
   });
 
+  it('un nombre que solo cambia en las tildes choca igual', async () => {
+    const { service, foodRepository } = buildService();
+    const byId = (id) => foodRepository.store.find((food) => food.id === id);
+
+    await expect(service.update('yogur-1', edit(byId('yogur-1'), { name: 'Kefir' }))).rejects.toMatchObject(DUPLICATE);
+    await expect(service.update('merluza', edit(byId('merluza'), { name: 'Kefir' }))).rejects.toMatchObject(PRIVATE_OF_OTHER);
+    expect(foodRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('corregir la tilde de un alimento no choca consigo mismo, pero sí con otro que ya la tenía', async () => {
+    const { service, foodRepository } = buildService();
+    const limon = { id: 'limon', name: 'Limon', foodGroupId: 'carnes', categories: ['fiber'], nutritionistId: null, active: true };
+    foodRepository.store.push(limon);
+
+    expect(await service.update('limon', edit(limon, { name: 'Limón' }))).toMatchObject({ name: 'Limón' });
+
+    limon.name = 'Limon';
+    foodRepository.store.push({ ...limon, id: 'limon-2', name: 'Limón' });
+    await expect(service.update('limon', edit(limon, { name: 'Limón' }))).rejects.toMatchObject(DUPLICATE);
+  });
+
   it('renombrar un privado con el nombre de un privado de otro nutricionista está permitido: no lo ve', async () => {
     const { service, foodRepository } = buildService();
     const yogur = foodRepository.store.find((food) => food.id === 'yogur-1');
@@ -232,6 +259,7 @@ describe('foodAdmin.service — alta de un común', () => {
 
     await expect(service.createCommon({ ...data, name: 'LECHE' })).rejects.toMatchObject(DUPLICATE);
     await expect(service.createCommon({ ...data, name: 'Yogur de cabra' })).rejects.toMatchObject(PRIVATE_OF_OTHER);
+    await expect(service.createCommon({ ...data, name: 'Kefir' })).rejects.toMatchObject(PRIVATE_OF_OTHER);
     expect(foodRepository.createCommon).not.toHaveBeenCalled();
   });
 });
@@ -261,6 +289,7 @@ describe('foodAdmin.service — pasar un privado al común', () => {
     const { service } = buildService();
 
     await expect(service.promote('yogur-1', { name: 'Merluza' })).rejects.toMatchObject(DUPLICATE);
+    await expect(service.promote('yogur-1', { name: 'Merlúza' })).rejects.toMatchObject(DUPLICATE);
   });
 
   it('un nombre que ya usa otro privado del mismo dueño da CONFLICT, aunque esté dado de baja', async () => {
