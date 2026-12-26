@@ -1,4 +1,5 @@
 const { FoodCategoryType } = require('@prisma/client');
+const { normalizeSearch } = require('../../src/utils/searchText');
 const { FOOD_GROUPS, FOODS } = require('./catalogs');
 
 // La base no controla estas reglas: la unicidad entre comunes la resuelve el
@@ -24,8 +25,8 @@ describe('datos del seed — catálogo de alimentos', () => {
     expect(FOODS.length).toBeLessThanOrEqual(250);
   });
 
-  it('no repite nombres de alimento, sin distinguir mayúsculas', () => {
-    expect(duplicates(FOODS.map(({ name }) => name))).toEqual([]);
+  it('no repite nombres de alimento, sin distinguir mayúsculas ni tildes (T105)', () => {
+    expect(duplicates(FOODS.map(({ name }) => normalizeSearch(name)))).toEqual([]);
   });
 
   it('no repite nombres de grupo, sin distinguir mayúsculas', () => {

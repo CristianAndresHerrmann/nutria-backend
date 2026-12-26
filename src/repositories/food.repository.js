@@ -7,6 +7,9 @@ const FOOD_INCLUDE = {
   categories: { select: { category: true }, orderBy: { category: 'asc' } },
 };
 
+// Lo que necesita el servicio para controlar un nombre repetido.
+const NAME_SELECT = { id: true, name: true, nutritionistId: true };
+
 // El panel del administrador (T25) además muestra el dueño de un privado y quién
 // lo cargó.
 const ACCOUNT_SELECT = { select: { id: true, name: true } };
@@ -33,10 +36,10 @@ function visibleTo(nutritionistId) {
 
 function createFoodRepository({ prisma: client }) {
   // Solo vigentes: un alimento dado de baja no se ofrece. groupIds ya viene
-  // expandido con los subgrupos (lo resuelve el servicio).
-  function findVisible(nutritionistId, { search, groupIds } = {}) {
+  // expandido con los subgrupos (lo resuelve el servicio). La búsqueda por nombre
+  // también la resuelve el servicio, porque no distingue tildes (searchText).
+  function findVisible(nutritionistId, { groupIds } = {}) {
     const where = { ...visibleTo(nutritionistId), active: true };
-    if (search) where.name = { contains: search, mode: 'insensitive' };
     if (groupIds) where.foodGroupId = { in: groupIds };
 
     return client.food.findMany({ where, include: FOOD_INCLUDE, orderBy: { name: 'asc' } });
@@ -53,12 +56,11 @@ function createFoodRepository({ prisma: client }) {
     return client.food.findFirst({ where: { id, ...visibleTo(nutritionistId) }, include: FOOD_INCLUDE });
   }
 
-  // Un alimento visible para el nutricionista con ese nombre, sin distinguir
-  // mayúsculas: un común o uno propio. Los privados de otros no cuentan.
-  function findVisibleByName(name, nutritionistId) {
-    return client.food.findFirst({
-      where: { name: { equals: name, mode: 'insensitive' }, ...visibleTo(nutritionistId) },
-    });
+  // Los nombres que ve el nutricionista, comunes y propios, incluidos los dados de
+  // baja: contra ellos el servicio controla que un alta no repita. Los privados de
+  // otros no cuentan.
+  function findVisibleNames(nutritionistId) {
+    return client.food.findMany({ where: visibleTo(nutritionistId), select: NAME_SELECT });
   }
 
   // Solo un alimento común: es el único que puede ir en una receta común (T30),
@@ -81,11 +83,11 @@ function createFoodRepository({ prisma: client }) {
   // ya garantizó el rol, y el administrador cura los comunes y los privados.
 
   // Incluye los dados de baja. owner: 'common' (los comunes) o el id de un
-  // nutricionista (sus privados); sin owner, todos.
-  function findForAdmin({ owner, search, groupIds } = {}) {
+  // nutricionista (sus privados); sin owner, todos. La búsqueda por nombre la
+  // resuelve el servicio, como en findVisible.
+  function findForAdmin({ owner, groupIds } = {}) {
     const where = {};
     if (owner) where.nutritionistId = owner === 'common' ? null : owner;
-    if (search) where.name = { contains: search, mode: 'insensitive' };
     if (groupIds) where.foodGroupId = { in: groupIds };
 
     return client.food.findMany({ where, include: ADMIN_FOOD_INCLUDE, orderBy: { name: 'asc' } });
@@ -95,19 +97,19 @@ function createFoodRepository({ prisma: client }) {
     return client.food.findUnique({ where: { id }, include: ADMIN_FOOD_INCLUDE });
   }
 
-  // Los alimentos con ese nombre, sin distinguir mayúsculas, salvo excludeId,
-  // dentro de los ámbitos pedidos: siempre los comunes; los privados de ownerId,
-  // vigentes o no; y con activePrivates, los privados vigentes de todos. El
-  // servicio decide cuáles chocan según el alimento que se escribe.
-  function findByName(name, { excludeId, ownerId, activePrivates = false } = {}) {
+  // Los nombres de los ámbitos pedidos, salvo el de excludeId: siempre los comunes;
+  // los privados de ownerId, vigentes o no; y con activePrivates, los privados
+  // vigentes de todos. El servicio decide cuáles chocan según el alimento que se
+  // escribe.
+  function findNames({ excludeId, ownerId, activePrivates = false } = {}) {
     const scopes = [{ nutritionistId: null }];
     if (ownerId) scopes.push({ nutritionistId: ownerId });
     if (activePrivates) scopes.push({ nutritionistId: { not: null }, active: true });
 
-    const where = { name: { equals: name, mode: 'insensitive' }, OR: scopes };
+    const where = { OR: scopes };
     if (excludeId) where.id = { not: excludeId };
 
-    return client.food.findMany({ where, select: { id: true, nutritionistId: true } });
+    return client.food.findMany({ where, select: NAME_SELECT });
   }
 
   function createCommon({ categories, ...data }) {
@@ -146,12 +148,12 @@ function createFoodRepository({ prisma: client }) {
     findVisible,
     findAllVisible,
     findVisibleById,
-    findVisibleByName,
+    findVisibleNames,
     findCommonById,
     createPrivate,
     findForAdmin,
     findById,
-    findByName,
+    findNames,
     createCommon,
     update,
     promote,

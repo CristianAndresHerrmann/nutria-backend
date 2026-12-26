@@ -237,7 +237,7 @@ router.put(
  *         schema: { type: string, example: common }
  *       - name: search
  *         in: query
- *         description: Parte del nombre, sin distinguir mayúsculas.
+ *         description: Parte del nombre, sin distinguir mayúsculas ni tildes.
  *         schema: { type: string, maxLength: 100 }
  *       - name: groupId
  *         in: query
@@ -261,7 +261,7 @@ router.put(
  *     description: >
  *       Solo administradores. El alimento queda común: lo ven todos los nutricionistas. El
  *       nombre no puede repetir el de otro común ni el de un privado vigente de cualquier
- *       nutricionista, sin distinguir mayúsculas (409).
+ *       nutricionista, sin distinguir mayúsculas ni tildes (409).
  *     security:
  *       - bearerAuth: []
  *     requestBody:

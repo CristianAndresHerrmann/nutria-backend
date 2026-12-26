@@ -2,6 +2,18 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y [Semantic Versioning](https://semver.org/lang/es/).
 
+## [Unreleased]
+
+### Added
+
+- **Origen de cada alimento** (T105; RNF-04). `GET /foods`, `GET /foods/:id` y `POST /foods` suman `own`: `true` si es privado del nutricionista autenticado, `false` si es común. El dueño sigue sin viajar.
+
+### Fixed
+
+- **La búsqueda de alimentos no distingue tildes** (T105; RNF-04). "mani" encuentra "Maní" en `GET /foods` y `GET /admin/foods`. La ñ se compara como n. Sin migración: el servicio compara los nombres (`src/utils/searchText.js`).
+- **El nombre repetido de un alimento tampoco distingue tildes** (T105). "Kefir" responde `409` si ya existe "Kéfir", en el alta del nutricionista y en el alta, la edición y el pase al común del administrador. Los repetidos que ya existían no cambian.
+  - Pruebas: búsqueda con y sin tilde, aislamiento entre nutricionistas y nombres repetidos, unitarias y contra Postgres.
+
 ## [0.0.4] - 2026-12-24
 
 Incremento 4 (ver `docs/cierre-incremento-4.md` en el repo raíz).

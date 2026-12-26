@@ -2,6 +2,7 @@ const foodRepository = require('../repositories/food.repository');
 const foodGroupRepository = require('../repositories/foodGroup.repository');
 const AppError = require('../utils/AppError');
 const { groupFilterIds } = require('../utils/foodGroupTree');
+const { matchesSearch, sameName } = require('../utils/searchText');
 const { FOOD_NOT_FOUND_MESSAGE, DUPLICATE_NAME_MESSAGE, GROUP_NOT_FOUND_MESSAGE } = require('./food.service');
 
 const PRIVATE_NAME_CONFLICT_MESSAGE =
@@ -17,7 +18,8 @@ function nameConflict(message) {
 // tocar pacientes ni planes: un plan guarda su propia copia del nombre y las
 // categorías del alimento (DA-16).
 //
-// El nombre sigue siendo único dentro de lo que ve cada nutricionista (T15):
+// El nombre sigue siendo único dentro de lo que ve cada nutricionista (T15), sin
+// distinguir mayúsculas ni tildes (T105):
 //   - un privado de N no repite un común ni otro privado de N;
 //   - un común no repite otro común ni un privado vigente de nadie, porque ese
 //     nutricionista vería dos con el mismo nombre. Un privado dado de baja no
@@ -45,11 +47,12 @@ function createFoodAdminService({ foodRepository: repository, foodGroupRepositor
   // dados de baja.
   async function assertNameFree(name, { excludeId, ownerId, formerOwnerId } = {}) {
     const common = ownerId === null;
-    const conflicts = await repository.findByName(name, {
+    const candidates = await repository.findNames({
       excludeId,
       ownerId: common ? formerOwnerId : ownerId,
       activePrivates: common,
     });
+    const conflicts = candidates.filter((food) => sameName(food.name, name));
     if (conflicts.length === 0) return;
 
     const othersOnly = conflicts.every((food) => food.nutritionistId && food.nutritionistId !== formerOwnerId);
@@ -58,12 +61,14 @@ function createFoodAdminService({ foodRepository: repository, foodGroupRepositor
 
   return {
     // Incluye las bajas y los privados de todos. Filtrar por un grupo incluye
-    // sus subgrupos; un grupo inexistente es un filtro que no matchea nada.
+    // sus subgrupos; un grupo inexistente es un filtro que no matchea nada. La
+    // búsqueda por nombre no distingue mayúsculas ni tildes.
     async list({ owner = null, search = null, groupId = null } = {}) {
       const groupIds = groupId ? groupFilterIds(await groups.findAll(), groupId) : undefined;
       if (groupIds?.length === 0) return [];
 
-      return repository.findForAdmin({ owner, search, groupIds });
+      const foods = await repository.findForAdmin({ owner, groupIds });
+      return foods.filter((food) => matchesSearch(food.name, search));
     },
 
     get,
@@ -76,6 +81,7 @@ function createFoodAdminService({ foodRepository: repository, foodGroupRepositor
 
     // El nombre solo se controla si cambia o si el alimento se reactiva: corregir
     // las categorías de uno no debería trabarse por un choque que ya existía.
+    // Agregar o quitar una tilde cuenta como cambio: puede igualarlo a otro.
     async update(id, data) {
       const food = await get(id);
       await assertGroupExists(data.foodGroupId);

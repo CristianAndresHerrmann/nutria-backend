@@ -2,6 +2,7 @@ const foodRepository = require('../repositories/food.repository');
 const foodGroupRepository = require('../repositories/foodGroup.repository');
 const AppError = require('../utils/AppError');
 const { groupFilterIds } = require('../utils/foodGroupTree');
+const { matchesSearch, sameName } = require('../utils/searchText');
 
 const FOOD_NOT_FOUND_MESSAGE = 'Alimento no encontrado';
 const DUPLICATE_NAME_MESSAGE = 'Ya existe un alimento con ese nombre';
@@ -14,12 +15,15 @@ const GROUP_NOT_FOUND_MESSAGE = 'El grupo de alimentos no existe';
 function createFoodService({ foodRepository: repository, foodGroupRepository: groups }) {
   return {
     // Filtrar por un grupo incluye sus subgrupos. Un grupo inexistente es un
-    // filtro que no matchea nada, no un error.
+    // filtro que no matchea nada, no un error. La búsqueda por nombre no distingue
+    // mayúsculas ni tildes: si "mani" no encontrara "Maní", una alergia podría
+    // quedar sin registrar (T105).
     async list(nutritionistId, { search = null, groupId = null } = {}) {
       const groupIds = groupId ? groupFilterIds(await groups.findAll(), groupId) : undefined;
       if (groupIds?.length === 0) return [];
 
-      return repository.findVisible(nutritionistId, { search, groupIds });
+      const foods = await repository.findVisible(nutritionistId, { groupIds });
+      return foods.filter((food) => matchesSearch(food.name, search));
     },
 
     // Un privado de otro nutricionista da el mismo 404 que uno inexistente.
@@ -40,8 +44,9 @@ function createFoodService({ foodRepository: repository, foodGroupRepository: gr
       }
 
       // El nombre no puede repetir uno común ni uno propio, sin distinguir
-      // mayúsculas. Los privados de otros nutricionistas no cuentan: no los ve.
-      if (await repository.findVisibleByName(data.name, nutritionistId)) {
+      // mayúsculas ni tildes. Los privados de otros nutricionistas no cuentan: no los ve.
+      const existing = await repository.findVisibleNames(nutritionistId);
+      if (existing.some((food) => sameName(food.name, data.name))) {
         throw new AppError(409, DUPLICATE_NAME_MESSAGE, { details: { fields: { name: DUPLICATE_NAME_MESSAGE } } });
       }
 

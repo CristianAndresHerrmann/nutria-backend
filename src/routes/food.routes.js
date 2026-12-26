@@ -32,7 +32,7 @@ const byId = { notFoundOnInvalidParams: FOOD_NOT_FOUND_MESSAGE };
  *     parameters:
  *       - name: search
  *         in: query
- *         description: Parte del nombre, sin distinguir mayúsculas.
+ *         description: Parte del nombre, sin distinguir mayúsculas ni tildes ("mani" encuentra "Maní").
  *         schema: { type: string, maxLength: 100 }
  *       - name: groupId
  *         in: query
@@ -94,8 +94,8 @@ router.get(
  *     description: >
  *       El alimento queda privado del nutricionista del token: solo él lo ve y lo usa. Nace
  *       vigente y después no se puede modificar desde la cuenta del nutricionista. El nombre
- *       no puede repetir uno común ni uno propio, sin distinguir mayúsculas ("leche" choca
- *       con "Leche"): responde 409.
+ *       no puede repetir uno común ni uno propio, sin distinguir mayúsculas ni tildes
+ *       ("kefir" choca con "Kéfir"): responde 409.
  *     security:
  *       - bearerAuth: []
  *     requestBody:

@@ -21,14 +21,13 @@ describe('food.repository — visibilidad por nutricionista', () => {
     const prisma = createFakePrisma();
     const repository = createFoodRepository({ prisma });
 
-    await repository.findVisible('nutri-1', { search: 'caba', groupIds: ['g-1', 'g-2'] });
+    await repository.findVisible('nutri-1', { groupIds: ['g-1', 'g-2'] });
 
     expect(prisma.food.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           ...VISIBLE_TO_NUTRI_1,
           active: true,
-          name: { contains: 'caba', mode: 'insensitive' },
           foodGroupId: { in: ['g-1', 'g-2'] },
         },
       }),
@@ -44,16 +43,17 @@ describe('food.repository — visibilidad por nutricionista', () => {
     expect(prisma.food.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: VISIBLE_TO_NUTRI_1 }));
   });
 
-  it('la búsqueda por id y por nombre filtran por lo visible', async () => {
+  it('la búsqueda por id y los nombres para controlar repetidos filtran por lo visible', async () => {
     const prisma = createFakePrisma();
     const repository = createFoodRepository({ prisma });
 
     await repository.findVisibleById('f-1', 'nutri-1');
-    await repository.findVisibleByName('Leche', 'nutri-1');
+    await repository.findVisibleNames('nutri-1');
 
-    expect(prisma.food.findFirst).toHaveBeenNthCalledWith(1, expect.objectContaining({ where: { id: 'f-1', ...VISIBLE_TO_NUTRI_1 } }));
-    expect(prisma.food.findFirst).toHaveBeenNthCalledWith(2, {
-      where: { name: { equals: 'Leche', mode: 'insensitive' }, ...VISIBLE_TO_NUTRI_1 },
+    expect(prisma.food.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'f-1', ...VISIBLE_TO_NUTRI_1 } }));
+    expect(prisma.food.findMany).toHaveBeenCalledWith({
+      where: VISIBLE_TO_NUTRI_1,
+      select: { id: true, name: true, nutritionistId: true },
     });
   });
 
@@ -83,7 +83,7 @@ describe('food.repository — visibilidad por nutricionista', () => {
     expect(() => repository.findVisible(nutritionistId)).toThrow(/sin nutritionistId/);
     expect(() => repository.findAllVisible(nutritionistId)).toThrow(/sin nutritionistId/);
     expect(() => repository.findVisibleById('f-1', nutritionistId)).toThrow(/sin nutritionistId/);
-    expect(() => repository.findVisibleByName('Leche', nutritionistId)).toThrow(/sin nutritionistId/);
+    expect(() => repository.findVisibleNames(nutritionistId)).toThrow(/sin nutritionistId/);
     expect(() => repository.createPrivate(nutritionistId, { name: 'X', foodGroupId: 'g', categories: ['protein'] })).toThrow(
       /sin nutritionistId/,
     );
@@ -110,32 +110,25 @@ describe('food.repository — panel del administrador (T25)', () => {
 
     await repository.findForAdmin({});
     await repository.findForAdmin({ owner: 'common' });
-    await repository.findForAdmin({ owner: 'nutri-1', search: 'ké' });
+    await repository.findForAdmin({ owner: 'nutri-1' });
 
     expect(prisma.food.findMany.mock.calls.map(([query]) => query.where)).toEqual([
       {},
       { nutritionistId: null },
-      { nutritionistId: 'nutri-1', name: { contains: 'ké', mode: 'insensitive' } },
+      { nutritionistId: 'nutri-1' },
     ]);
   });
 
-  it('la búsqueda por nombre arma los ámbitos pedidos y excluye el alimento editado', async () => {
+  it('los nombres para controlar repetidos respetan los ámbitos pedidos y excluyen el alimento editado', async () => {
     const prisma = createAdminPrisma();
     const repository = createFoodRepository({ prisma });
 
-    await repository.findByName('Kéfir', { excludeId: 'f-1', ownerId: 'nutri-1' });
-    await repository.findByName('Kéfir', { activePrivates: true });
+    await repository.findNames({ excludeId: 'f-1', ownerId: 'nutri-1' });
+    await repository.findNames({ activePrivates: true });
 
     expect(prisma.food.findMany.mock.calls.map(([query]) => query.where)).toEqual([
-      {
-        name: { equals: 'Kéfir', mode: 'insensitive' },
-        OR: [{ nutritionistId: null }, { nutritionistId: 'nutri-1' }],
-        id: { not: 'f-1' },
-      },
-      {
-        name: { equals: 'Kéfir', mode: 'insensitive' },
-        OR: [{ nutritionistId: null }, { nutritionistId: { not: null }, active: true }],
-      },
+      { OR: [{ nutritionistId: null }, { nutritionistId: 'nutri-1' }], id: { not: 'f-1' } },
+      { OR: [{ nutritionistId: null }, { nutritionistId: { not: null }, active: true }] },
     ]);
   });
 
