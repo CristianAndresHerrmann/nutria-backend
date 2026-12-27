@@ -61,6 +61,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
       - name: Validar schema de Prisma
         run: npx prisma validate
 

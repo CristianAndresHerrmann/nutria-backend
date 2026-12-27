@@ -31,8 +31,8 @@ const IA_FORWARD_PREFIX = '/docs/ia';
 // Tanto el spec de IA como las llamadas que se disparan desde la UI pasan por el
 // backend. Así nada cruza orígenes y el servicio de IA no necesita saber que esta
 // documentación existe: no lleva CORS ni ninguna config para el navegador, porque
-// ningún navegador lo llama. Es además el único camino que sobrevive al Incremento
-// 3, donde el servicio de IA se despliega privado y solo el backend lo alcanza.
+// ningún navegador lo llama. En staging es además el único camino: ahí el servicio
+// de IA no tiene ruta pública.
 async function getIaSpec(req, res, next) {
   try {
     const response = await fetch(`${config.iaServiceUrl}/openapi.json`, {
@@ -78,7 +78,7 @@ async function forwardToIa(req, res, next) {
     res.status(response.status);
     res.set('content-type', response.headers.get('content-type') || 'application/json');
     res.send(Buffer.from(await response.arrayBuffer()));
-  } catch (error) {
+  } catch {
     next(new AppError(502, 'No se pudo alcanzar el servicio de IA'));
   }
 }

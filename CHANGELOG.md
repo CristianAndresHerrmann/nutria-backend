@@ -7,6 +7,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y 
 ### Added
 
 - **Origen de cada alimento** (T105; RNF-04). `GET /foods`, `GET /foods/:id` y `POST /foods` suman `own`: `true` si es privado del nutricionista autenticado, `false` si es común. El dueño sigue sin viajar.
+- **Análisis estático en la CI** (T103; DA-74, modifica DA-24; RNF-13). `npm run lint` corre oxlint sobre `src` y `scripts`, y falla ante un error o un nombre sin definir. Los tres errores que encontró se resolvieron sin cambiar el comportamiento.
+- **Plantilla de PR** (T103), en `.github/pull_request_template.md`.
 
 ### Changed
 
