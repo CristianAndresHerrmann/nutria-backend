@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "env": { "node": true, "es2024": true, "vitest": true },
+  "categories": { "correctness": "error" },
+  "rules": {
+    "no-undef": "error",
+    // Falsos positivos: los clientes HTTP reciben el método como parámetro, y la
+    // regla toma su valor por defecto, 'GET'.
+    "unicorn/no-invalid-fetch-options": "off"
+  }
+}

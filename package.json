@@ -16,7 +16,8 @@
     "test": "vitest run",
     "test:integration": "node scripts/run-integration-tests.js",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "lint": "oxlint src scripts vitest.config.js vitest.integration.config.js"
   },
   "prisma": {
     "seed": "node scripts/seed.js"
@@ -54,6 +55,7 @@
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^5.0.0",
+    "oxlint": "^1.82.0",
     "unpdf": "^2.2.3",
     "vitest": "^5.0.0"
   }
