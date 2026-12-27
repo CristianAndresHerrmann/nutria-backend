@@ -19,8 +19,8 @@ function createFakeGroupRepository() {
 
 // Repositorio fake en memoria con la misma visibilidad que el real: comunes
 // (nutritionistId null) más los privados del nutricionista, solo vigentes en el
-// listado. Los nombres se comparan sin mayúsculas, como el citext de la base. No
-// tiene update ni delete: el servicio tampoco los usa.
+// listado. La comparación de nombres es del servicio. No tiene update ni delete: el
+// servicio tampoco los usa.
 function createFakeFoodRepository(initialFoods) {
   const store = initialFoods.map((food) => ({ active: true, nutritionistId: null, ...food }));
   const visible = (food, nutritionistId) => food.nutritionistId === null || food.nutritionistId === nutritionistId;
@@ -28,20 +28,19 @@ function createFakeFoodRepository(initialFoods) {
 
   return {
     store,
-    async findVisible(nutritionistId, { search, groupIds }) {
+    async findVisible(nutritionistId, { groupIds }) {
       return store.filter(
         (food) =>
           visible(food, nutritionistId) &&
           food.active &&
-          (!search || food.name.toLowerCase().includes(search.toLowerCase())) &&
           (!groupIds || groupIds.includes(food.foodGroupId)),
       );
     },
     async findVisibleById(id, nutritionistId) {
       return store.find((food) => food.id === id && visible(food, nutritionistId)) || null;
     },
-    async findVisibleByName(name, nutritionistId) {
-      return store.find((food) => food.name.toLowerCase() === name.toLowerCase() && visible(food, nutritionistId)) || null;
+    async findVisibleNames(nutritionistId) {
+      return store.filter((food) => visible(food, nutritionistId));
     },
     async createPrivate(nutritionistId, data) {
       const food = { id: `nuevo-${nextId++}`, active: true, ...data, nutritionistId };
@@ -111,6 +110,25 @@ describe('food.service — nombre duplicado → CONFLICT', () => {
     await expect(service.create('nutri-1', { ...newFood, name: 'kéfir' })).rejects.toMatchObject({ status: 409 });
   });
 
+  it('rechaza con 409 un nombre que solo cambia en las tildes, sea propio, común o dado de baja', async () => {
+    const { service, foodRepository } = buildService();
+    const before = foodRepository.store.length;
+
+    await expect(service.create('nutri-1', { ...newFood, name: 'Kefir' })).rejects.toMatchObject({
+      status: 409,
+      details: { fields: { name: 'Ya existe un alimento con ese nombre' } },
+    });
+    await expect(service.create('nutri-1', { ...newFood, name: 'Léche' })).rejects.toMatchObject({ status: 409 });
+    await expect(service.create('nutri-1', { ...newFood, name: 'Queso de bajá' })).rejects.toMatchObject({ status: 409 });
+    expect(foodRepository.store).toHaveLength(before);
+  });
+
+  it('sin tildes tampoco choca con un privado de otro nutricionista', async () => {
+    const { service } = buildService();
+
+    expect(await service.create('nutri-2', { ...newFood, name: 'Kefir' })).toMatchObject({ name: 'Kefir', nutritionistId: 'nutri-2' });
+  });
+
   it('permite repetir el nombre de un privado de otro nutricionista: no lo ve', async () => {
     const { service } = buildService();
 
@@ -148,14 +166,27 @@ describe('food.service — alimentos privados aislados por nutricionista', () =>
 });
 
 describe('food.service — listado', () => {
+  it.each(['mani', 'maní', 'MANÍ', 'Mani'])('buscar "%s" encuentra "Maní" y "Pasta de maní", con y sin tilde', async (search) => {
+    const { service, foodRepository } = buildService();
+    foodRepository.store.push(
+      { id: 'mani', name: 'Maní', foodGroupId: 'carnes', nutritionistId: null, active: true },
+      { id: 'pasta', name: 'Pasta de maní', foodGroupId: 'carnes', nutritionistId: 'nutri-1', active: true },
+      { id: 'ajeno', name: 'Maní ajeno', foodGroupId: 'carnes', nutritionistId: 'nutri-2', active: true },
+      { id: 'mani-baja', name: 'Maní de baja', foodGroupId: 'carnes', nutritionistId: null, active: false },
+    );
+
+    expect(names(await service.list('nutri-1', { search }))).toEqual(['Maní', 'Pasta de maní']);
+    expect(names(await service.list('nutri-1', { search, groupId: 'lacteos' }))).toEqual([]);
+  });
+
   it('sin filtro no carga grupos y conserva la búsqueda y el aislamiento', async () => {
     const groups = { findAll: vi.fn() };
-    const foods = { findVisible: vi.fn(async () => ['resultado']) };
+    const foods = { findVisible: vi.fn(async () => [{ name: 'Leche' }, { name: 'Merluza' }]) };
     const service = createFoodService({ foodRepository: foods, foodGroupRepository: groups });
 
-    expect(await service.list('nutri-1', { search: 'leche' })).toEqual(['resultado']);
+    expect(await service.list('nutri-1', { search: 'leche' })).toEqual([{ name: 'Leche' }]);
     expect(groups.findAll).not.toHaveBeenCalled();
-    expect(foods.findVisible).toHaveBeenCalledWith('nutri-1', { search: 'leche', groupIds: undefined });
+    expect(foods.findVisible).toHaveBeenCalledWith('nutri-1', { groupIds: undefined });
   });
 
   it('un grupo inexistente no consulta alimentos', async () => {

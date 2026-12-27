@@ -1,7 +1,7 @@
 const { serializeFood, serializeAdminFood, serializeCatalogActivity } = require('./food.serializer');
 
 describe('food.serializer', () => {
-  it('aplana las categorías y no expone el dueño, el autor ni la fecha de alta', () => {
+  it('aplana las categorías, marca el propio y no expone el dueño, el autor ni la fecha de alta', () => {
     const result = serializeFood({
       id: 'caballa',
       name: 'Caballa',
@@ -18,10 +18,17 @@ describe('food.serializer', () => {
       id: 'caballa',
       name: 'Caballa',
       active: true,
+      own: true,
       foodGroupId: 'pescados',
       foodGroup: { id: 'pescados', name: 'Pescados', parentId: 'carnes' },
       categories: ['healthy_fat', 'protein'],
     });
+  });
+
+  it('un común lleva own: false', () => {
+    const result = serializeFood({ id: 'leche', name: 'Leche', nutritionistId: null, categories: [] });
+
+    expect(result).toEqual({ id: 'leche', name: 'Leche', own: false, categories: [] });
   });
 
   it('la vista del administrador marca si es común y trae solo id y nombre de las cuentas', () => {

@@ -17,6 +17,8 @@ const BRACKETED_CODES = new RegExp(String.raw`[^\S\n]*[([]\s*${list(ANY_CODE)}\s
 const LOOSE_CODES = new RegExp(String.raw`[^\S\n]*(?<![\p{L}\d])${SENTENCE_CODE}(?:${SEPARATOR}${SENTENCE_CODE})*(?![\p{L}\d])`, 'gu');
 
 // Caracteres que la fuente del PDF no tiene y saldrían como un cuadro vacío.
+// El selector de variante y el ZWJ van sueltos a propósito: también se quitan solos.
+// oxlint-disable-next-line no-misleading-character-class
 const EMOJI = /[\p{Emoji_Presentation}\u{FE0F}\u{200D}✓✔]/gu;
 
 // Un nombre o una cantidad del catálogo, solo con lo que la fuente puede imprimir.

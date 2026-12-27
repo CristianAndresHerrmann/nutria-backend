@@ -31,10 +31,6 @@ const LIGHT_MEALS = ['breakfast', 'afternoon_snack'];
 const ALL_MEALS = ['breakfast', 'lunch', 'afternoon_snack', 'dinner'];
 const MEAL_LABELS = { breakfast: 'desayuno', lunch: 'almuerzo', afternoon_snack: 'merienda', dinner: 'cena' };
 
-// Alimentos propios de nutricionista@nutria.com, la cuenta de los casos (T51). Cuentan
-// cuando el catálogo los tiene, pero no se exige que estén: otra cuenta no los ve.
-const ACCOUNT_FOODS = new Set(['Galletas de arroz integral']);
-
 // Las 8 de PA-GEN-02 y PA-CEL-01 (en celiaquía, el cereal es solo el sin gluten).
 const ALL_GROUPS = ['vegetable', 'fruits', 'legumes', 'cereals', 'dairy', 'eggs', 'meats', 'oils'];
 const ALL_GROUPS_GLUTEN_FREE = ALL_GROUPS.map((key) => (key === 'cereals' ? 'gluten_free_cereals' : key));
@@ -417,7 +413,7 @@ function createGuidelineEvaluator(catalog) {
   const missing = missingGroups.map((name) => `grupo ${name}`);
   for (const { foods = [], exclude = [] } of Object.values(MATCHERS)) {
     for (const name of [...foods, ...exclude]) {
-      if (!foodNames.has(name) && !ACCOUNT_FOODS.has(name)) missing.push(`alimento ${name}`);
+      if (!foodNames.has(name)) missing.push(`alimento ${name}`);
     }
   }
   if (missing.length > 0) {

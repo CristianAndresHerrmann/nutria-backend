@@ -70,6 +70,7 @@ describe('adequacy-guidelines — pautas de adecuación de T57 (T58)', () => {
         'Amaranto',
         'Galletitas integrales',
         'Galletitas de salvado',
+        'Galletas de arroz integral',
       ].sort(),
     );
     expect(names('low_fat_dairy')).toEqual(
@@ -91,7 +92,6 @@ describe('adequacy-guidelines — pautas de adecuación de T57 (T58)', () => {
   });
 
   it('un alimento propio cuenta como integral por la regla (CM-04): un cereal con fibra, sea de la cuenta que sea', () => {
-    // El catálogo común no los tiene, y el evaluador se arma igual (ver arriba).
     const ownFood = (name, categories) => ({
       id: name,
       name,

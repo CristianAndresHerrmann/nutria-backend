@@ -18,8 +18,7 @@ const NOT_WHOLE_GRAINS = ['Cebada perlada', 'Granola'];
 const NOT_A_CEREAL_PORTION = ['Salvado de avena', 'Salvado de trigo'];
 // CM-06: cortes magros de carnes rojas (el subgrupo Carnes).
 const LEAN_CUTS = ['Carne vacuna magra', 'Carne picada magra', 'Lomo de cerdo', 'Hígado vacuno'];
-// PA-CEL-02: cereales y harinas sin gluten de la lista (V). Galletas de arroz
-// integral es un alimento propio de la cuenta de los casos (T51).
+// PA-CEL-02: cereales y harinas sin gluten de la lista (V).
 const GLUTEN_FREE_CEREALS = [
   'Arroz blanco',
   'Arroz integral',

@@ -16,7 +16,7 @@ RUN npx prisma generate
 
 COPY --chown=node:node src ./src
 COPY --chown=node:node scripts ./scripts
-COPY --chown=node:node vitest*.config.js ./
+COPY --chown=node:node vitest*.config.js .oxlintrc.json ./
 
 EXPOSE 3000
 

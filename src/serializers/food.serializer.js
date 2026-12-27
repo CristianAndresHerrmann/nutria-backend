@@ -1,11 +1,11 @@
 // nutritionistId no viaja: identifica al dueño de un alimento privado, y el único
-// privado que un nutricionista puede ver es suyo. Tampoco viajan quién lo cargó
-// ni cuándo (T25): son datos de la actividad del catálogo, solo para el
-// administrador. Las filas de food_category se aplanan a la lista de valores del
-// enum.
+// privado que un nutricionista puede ver es suyo. En su lugar va `own` (T105),
+// como en recetas y recomendaciones. Tampoco viajan quién lo cargó ni cuándo (T25):
+// son datos de la actividad del catálogo, solo para el administrador. Las filas de
+// food_category se aplanan a la lista de valores del enum.
 function serializeFood(food) {
-  const { nutritionistId: _nutritionistId, createdById: _createdById, createdAt: _createdAt, categories, ...rest } = food;
-  return { ...rest, categories: categories.map(({ category }) => category) };
+  const { nutritionistId, createdById: _createdById, createdAt: _createdAt, categories, ...rest } = food;
+  return { ...rest, own: nutritionistId !== null, categories: categories.map(({ category }) => category) };
 }
 
 function serializeFoods(foods) {

@@ -11,7 +11,7 @@ const { FOOD_GROUPS, FOODS } = require('./catalogs');
 const { CLINICAL_CASES } = require('./clinical-cases');
 const { CLINICAL_RULES } = require('./clinical-rules');
 const { COMMON_RECIPES } = require('./recipes');
-const { PRIVATE_FOODS, PRIVATE_RECIPES, CONTROL_RECIPES } = require('./private-recipes');
+const { CONTROL_RECIPES } = require('./private-recipes');
 
 // Criterio de cierre de T35: los casos clínicos de T41 producen los hallazgos que
 // espera la matriz de reglas (docs/reglas-clinicas.md, R-05). Corre el motor real
@@ -27,16 +27,7 @@ const CATALOG_FOODS = FOODS.map(({ name, group, categories }) => ({
   nutritionistId: null,
   categories: categories.map((category) => ({ category })),
 }));
-// Los alimentos propios de la cuenta 1 solo los usan sus recetas propias (T51).
-const OWN_FOODS = PRIVATE_FOODS.map(({ name, group, categories }) => ({
-  id: name,
-  name,
-  foodGroupId: group,
-  active: true,
-  nutritionistId: 'nutricionista@',
-  categories: categories.map((category) => ({ category })),
-}));
-const foodByName = new Map([...CATALOG_FOODS, ...OWN_FOODS].map((food) => [food.name, food]));
+const foodByName = new Map(CATALOG_FOODS.map((food) => [food.name, food]));
 
 const toRecipe = ({ name, ingredients, cookingMethod, mealTypes }) => ({
   id: name,
@@ -47,9 +38,10 @@ const toRecipe = ({ name, ingredients, cookingMethod, mealTypes }) => ({
   mealTypes: mealTypes.map((mealType) => ({ mealType })),
 });
 
-// Lo que ve cada cuenta del seed: las comunes, y la primera además sus propias.
+// Lo que ve cada cuenta del seed: las comunes, y la primera además las de control. Lo que
+// ve la segunda es también lo que ve una cuenta creada desde el panel (DA-73).
 const SECOND_ACCOUNT_RECIPES = COMMON_RECIPES.map(toRecipe);
-const RECIPES = [...COMMON_RECIPES, ...PRIVATE_RECIPES, ...CONTROL_RECIPES].map(toRecipe);
+const RECIPES = [...COMMON_RECIPES, ...CONTROL_RECIPES].map(toRecipe);
 
 const CATALOG = { foods: CATALOG_FOODS, groups: GROUPS, recipes: RECIPES };
 
@@ -402,9 +394,9 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
     });
   });
 
-  it('la cuenta 2 no ve ninguna receta propia de la cuenta 1', () => {
+  it('la cuenta 2 no ve ninguna receta de control', () => {
     const second = new Set(namesOf(SECOND_ACCOUNT_RECIPES));
-    expect([...PRIVATE_RECIPES, ...CONTROL_RECIPES].filter(({ name }) => second.has(name))).toEqual([]);
+    expect(CONTROL_RECIPES.filter(({ name }) => second.has(name))).toEqual([]);
   });
 
   describe('recetas de control', () => {
@@ -426,7 +418,7 @@ describe('candidatas de la generación con el catálogo real del seed', () => {
       expect(recipeFindings(code, name)).toEqual([['pathology_rule', 'warning']]);
     });
 
-    // Una receta propia que llega a una regla nueva sin ser de control (DA-51): las
+    // Una receta común que llega a una regla sin ser de control (DA-51, DA-73): las
     // aceitunas advierten en hipertensión. A C3, que no cocina, no se le ofrece.
     it('C3: "Pastel de papa con carne magra" advierte por las aceitunas, y no se ofrece porque es de horno', () => {
       const name = 'Pastel de papa con carne magra';

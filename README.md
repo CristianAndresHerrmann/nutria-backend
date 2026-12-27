@@ -174,6 +174,7 @@ Para bajar el stack: `npm run docker:down` (equivalente a `docker compose down`)
 | `npm run seed` | `prisma db seed` | Ejecuta `scripts/seed.js` (datos ficticios). |
 | `npm run create-admin` | `node scripts/create-admin.js` | Crea o pone al día la cuenta de administrador con `ADMIN_EMAIL` y `ADMIN_PASSWORD`. |
 | `npm run studio` | `prisma studio` | Abre Prisma Studio para inspeccionar los datos. |
+| `npm run lint` | `oxlint src scripts …` | Análisis estático. Desde `nutria/`: `npm run lint:backend` (Docker). |
 | `npm run test` | `vitest run` | Corre la suite de tests una vez. |
 | `npm run test:integration` | `node scripts/run-integration-tests.js` | Recrea solo `nutria_test` con las migraciones, sin seed, y ejecuta `*.int.test.js` en serie contra Postgres real. Desde `nutria/`: `npm run test:backend:integration` (Docker). |
 | `npm run test:watch` | `vitest` | Modo watch, para iterar mientras se escribe un test. |
@@ -242,6 +243,7 @@ Compose; o con el script equivalente desde la carpeta raíz `nutria/`):
 | Paso de la CI | En local |
 |---|---|
 | `npm ci` | Lo hace el build de la imagen (`docker compose build backend`). |
+| `npm run lint` | `npm run lint:backend` desde `nutria/`. |
 | Roles y bases (`postgres/bases-y-roles.sql`) | `npm run db:bases` desde `nutria/`. |
 | `npx prisma validate` | `docker compose run --build --rm --no-deps backend npx prisma validate` |
 | `npx prisma migrate deploy` sobre base vacía | `npm run db:reset` desde `nutria/`. **Borra la base local**: aplica todas las migraciones desde cero y corre el seed. |

@@ -114,6 +114,7 @@ const FOODS = [
   { name: 'Galletitas dulces simples', group: 'Galletitas y cereales de desayuno', categories: ['complementary'] },
   { name: 'Galletitas sin TACC', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
   { name: 'Tostadas de arroz', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
+  { name: 'Galletas de arroz integral', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate', 'fiber'] },
   { name: 'Bizcochos de grasa', group: 'Galletitas y cereales de desayuno', categories: ['complementary'] },
   { name: 'Copos de maíz sin azúcar', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },
   { name: 'Copos de maíz sin TACC', group: 'Galletitas y cereales de desayuno', categories: ['carbohydrate'] },

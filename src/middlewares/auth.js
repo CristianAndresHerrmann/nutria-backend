@@ -22,7 +22,7 @@ function createRequireAuth({ nutritionistRepository: repository, jwtSecret }) {
     let payload;
     try {
       payload = jwt.verify(token, jwtSecret);
-    } catch (error) {
+    } catch {
       return next(new AppError(401, INVALID_TOKEN_MESSAGE));
     }
 
@@ -32,8 +32,8 @@ function createRequireAuth({ nutritionistRepository: repository, jwtSecret }) {
       return next(new AppError(401, INVALID_TOKEN_MESSAGE));
     }
 
-    // Compatibilidad con JWT emitidos antes de AUD-016: sin claim son versión
-    // cero y dejan de servir al primer restablecimiento de esa cuenta.
+    // Un token sin el claim vale como versión cero: deja de servir al primer
+    // restablecimiento de esa cuenta.
     const tokenVersion = payload.tokenVersion === undefined ? 0 : payload.tokenVersion;
     if (!Number.isInteger(tokenVersion) || tokenVersion < 0) {
       return next(new AppError(401, INVALID_TOKEN_MESSAGE));

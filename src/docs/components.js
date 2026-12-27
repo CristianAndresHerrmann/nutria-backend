@@ -287,11 +287,15 @@ const schemas = {
     type: 'object',
     description:
       'Alimento común o privado del nutricionista autenticado. El dueño de un privado no viaja: ' +
-      'el único privado que un nutricionista ve es suyo.',
+      'el único privado que un nutricionista ve es suyo. En su lugar va `own`.',
     properties: {
       id: { type: 'string', format: 'uuid' },
       name: { type: 'string', example: 'Caballa' },
       active: { type: 'boolean', description: 'Vigente. El listado solo devuelve vigentes.', example: true },
+      own: {
+        type: 'boolean',
+        description: '`true` si es privado del nutricionista autenticado; `false` si es común.',
+      },
       foodGroupId: { type: 'string', format: 'uuid' },
       foodGroup: {
         type: 'object',
@@ -1265,7 +1269,7 @@ const responses = {
   ConflictError: {
     description:
       'Ya existe un alimento con ese nombre entre los comunes o los propios, sin distinguir ' +
-      'mayúsculas.',
+      'mayúsculas ni tildes.',
     content: {
       'application/json': {
         schema: { $ref: '#/components/schemas/Error' },
@@ -1278,7 +1282,7 @@ const responses = {
 
   AdminFoodConflict: {
     description:
-      'El nombre choca, sin distinguir mayúsculas. Un privado no repite un común ni otro privado ' +
+      'El nombre choca, sin distinguir mayúsculas ni tildes. Un privado no repite un común ni otro privado ' +
       'del mismo nutricionista. Un común (alta, edición o un privado que pasa al común) no repite ' +
       'otro común ni un privado vigente de otro nutricionista. También responde 409 pasar al ' +
       'común un alimento que ya es común.',
